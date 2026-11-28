@@ -39,4 +39,5 @@ def test_p5_1_example_samples_are_tracked_by_git():
     assert sorted(tracked) == [
         "examples/data/imdb_sample.csv",
         "examples/data/orders_sample.csv",
+        "examples/data/polars_orders_sample.csv",  # P5-8
     ]
