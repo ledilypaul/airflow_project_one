@@ -271,6 +271,8 @@ def _run_dag_test(
     env["FAKE_SPARK_SUBMIT_EXIT_CODE"] = str(exit_code)
     env["FAKE_FILE_LIST_DB"] = str(tmp_path / "file_list.db")
     env["FAKE_STATUSES"] = json.dumps(list(statuses))
+    # P5-8: the Polars job (ingest__unmatched, Polars sources) is the same stub.
+    env["FAKE_POLARS_JOB"] = str(bin_dir / "spark-submit")
     env.pop("PYTHONPATH", None)
     # The test's own Spark Connection (JSON form: a `spark://local[2]` URI
     # does not parse and silently falls back to yarn). No `spark` pool is
@@ -336,8 +338,9 @@ def test_p1_4_ingest_dag_e2e_hostile_run_id_not_injected(airflow_env, fake_spark
     assert argv[argv.index("--master") + 1] == TEST_SPARK_MASTER
     assert "--deploy-mode" not in argv
     assert call["pythonpath"] == str(PROJECT_ROOT)
-    # P5-3: the engine default and the config root this DAG parsed.
-    assert call["engine"] == "spark"
+    # P5-3: the engine default and the config root this DAG parsed (P5-8: polars by
+    # default; `orders` declares `engine: spark`).
+    assert call["engine"] == "polars"
     assert call["config_root"] == str(EXAMPLES_CONFIG_ROOT)
     # The row of the listing carries the run id and the source.
     assert [r[1:] for r in states["file_list"]] == [["processed", "orders", hostile]], logs

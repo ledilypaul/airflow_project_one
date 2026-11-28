@@ -191,3 +191,87 @@ def test_p5_8_lineage_never_fails(monkeypatch):
         "airflow.sdk.lineage.get_hook_lineage_collector", lambda: (_ for _ in ()).throw(OSError)
     )
     polars_task.report_polars_lineage(["x"], ["raw/x"])  # ne lève pas
+
+
+# ---------------------------------------------------------------------------
+# P5-8 (3/3) : ressources par source, moteur par défaut
+# ---------------------------------------------------------------------------
+
+
+def _one_dag(tmp_path, monkeypatch, source: dict):
+    from dags.source_pipelines import build_dags
+
+    root = tmp_path / "config"
+    (root / "sources").mkdir(parents=True)
+    (root / "sources" / "s.yaml").write_text(yaml.safe_dump(source))
+    monkeypatch.setenv("PIPELINE_CONFIG_ROOT", str(root))
+    return build_dags(root)
+
+
+def test_p5_8_execution_becomes_the_pod_override(tmp_path, monkeypatch):
+    source = _source("pol", "polars", execution={"memory": "4Gi", "cpu": 2})
+    task = _one_dag(tmp_path, monkeypatch, source)["ingest__pol"].get_task("polars_read_files")
+    (container,) = task.executor_config["pod_override"].spec.containers
+    assert container.name == "base"
+    assert container.resources.requests == {"memory": "4Gi", "cpu": "2"}
+    assert container.resources.limits == {"memory": "4Gi"}  # CPU demandé, jamais bridé
+
+
+def test_p5_8_no_execution_no_pod_override(tmp_path, monkeypatch):
+    dags = _one_dag(tmp_path, monkeypatch, _source("pol", "polars"))
+    assert dags["ingest__pol"].get_task("polars_read_files").executor_config == {}
+
+
+@pytest.mark.parametrize(
+    ("engine", "execution", "message"),
+    [
+        ("spark", {"memory": "4Gi"}, "réservé au moteur polars"),
+        ("polars", {"memory": "4 GB"}, "memory"),
+        ("polars", {"cpu": "two"}, "cpu"),
+        ("polars", {"gpu": 1}, "gpu"),
+    ],
+)
+def test_p5_8_invalid_execution_is_an_invalid_source(
+    tmp_path, monkeypatch, engine, execution, message
+):
+    dags = _one_dag(tmp_path, monkeypatch, _source("x", engine, execution=execution))
+    assert "ingest__x" not in dags
+    (report,) = dags["invalid_source__s"].tasks
+    assert report.task_id == "report_invalid_config"
+
+
+def test_p5_8_default_engine_is_polars(monkeypatch):
+    from pipeline.config.engine import default_engine
+
+    monkeypatch.delenv("PIPELINE_DEFAULT_ENGINE", raising=False)
+    assert default_engine() == "polars"
+
+
+def test_p5_8_defaults_are_polars_whatever_the_engine_default(monkeypatch):
+    """Les replis déclarent `engine: polars` : valides avec les deux défauts, et
+    `ingest__unmatched` lance le job Polars."""
+    from pathlib import Path
+
+    from dags.source_pipelines import build_dags
+    from pipeline.config import SourceRegistry
+
+    for default in ("spark", "polars"):
+        monkeypatch.setenv("PIPELINE_DEFAULT_ENGINE", default)
+        registry = SourceRegistry.from_directory(Path("config"))
+        assert {d.config.engine for d in registry.defaults} == {"polars"}
+        assert "polars_read_files" in build_dags(Path("config"))["ingest__unmatched"].task_ids
+
+
+def test_p5_8_examples_mix_both_engines_in_one_table(monkeypatch):
+    from pathlib import Path
+
+    from dags.source_pipelines import build_dags
+
+    monkeypatch.delenv("PIPELINE_DEFAULT_ENGINE", raising=False)
+    dags = build_dags(Path("examples/config"))
+    assert "spark_read_files" in dags["ingest__orders"].task_ids
+    assert "spark_read_files" in dags["ingest__imdb_movies"].task_ids
+    polars = dags["ingest__orders_polars"].get_task("polars_read_files")
+    assert polars.executor_config["pod_override"].spec.containers[0].resources.limits == {
+        "memory": "1Gi"
+    }

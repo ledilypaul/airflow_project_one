@@ -32,7 +32,11 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent
 DAGS_FOLDER = PROJECT_ROOT / "dags"
 TRANSFORM_DAG_FILE = DAGS_FOLDER / "local_transform_dag.py"
 # The sources of examples/config (see tests/unit/dags/conftest.py) that have a staging zone.
-STAGING_ASSETS = {"lake_staging__imdb_movies", "lake_staging__orders"}
+STAGING_ASSETS = {
+    "lake_staging__imdb_movies",
+    "lake_staging__orders",
+    "lake_staging__orders_polars",
+}
 
 EXPECTED = {
     # dag_id: (DAG file, batch_asset_events)

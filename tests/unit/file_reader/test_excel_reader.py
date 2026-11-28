@@ -71,7 +71,15 @@ def test_c_new1_basic_reading_config_xlsx_header_preserves_all_rows(excel_reader
     pytest.importorskip("openpyxl")
     import pandas as pd
 
-    xlsx_config = load_source_config(DEFAULT_XLSX_CONFIG)
+    # P5-8: config/defaults/xlsx.yaml is a Polars config now; the Spark (pandas)
+    # options it had are kept here, with the regression they guard.
+    xlsx_config = SourceConfig.model_validate(
+        {
+            "source": {"name": "x", "format": "xlsx", "patterns": ["*.xlsx"], "engine": "spark"},
+            "reader": {"options": {"header": 0, "dtype": "str"}},
+            "storage": {"format": "parquet", "mode": "overwrite", "raw_path": "raw/"},
+        }
+    )
 
     test_file = tmp_path / "data.xlsx"
     pd.DataFrame(
@@ -87,3 +95,19 @@ def test_c_new1_basic_reading_config_xlsx_header_preserves_all_rows(excel_reader
 
     assert sorted(df.columns) == ["id", "is_active", "name", "price"]
     assert df.count() == 3
+
+
+def test_p5_8_xlsx_default_reads_every_row_as_text(tmp_path):
+    """The xlsx default (Polars): header on the first row, every column as text,
+    like the former Spark default (`header: 0`, `dtype: str`)."""
+    import pandas as pd
+    import polars as pl
+
+    from pipeline.engine.polars.reader import read_file
+
+    test_file = tmp_path / "data.xlsx"
+    pd.DataFrame({"id": [1, 2, 3], "price": [1.5, 2.5, 3.5]}).to_excel(test_file, index=False)
+    frame = read_file(str(test_file), load_source_config(DEFAULT_XLSX_CONFIG)).collect()
+    assert frame.columns == ["id", "price"]
+    assert frame.height == 3
+    assert set(frame.schema.values()) == {pl.String}

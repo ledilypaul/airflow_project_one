@@ -56,8 +56,9 @@ def _errors(raw: dict) -> str:
 
 
 @pytest.fixture(autouse=True)
-def _no_engine_env(monkeypatch):
-    monkeypatch.delenv(DEFAULT_ENGINE_ENV, raising=False)
+def _spark_engine_env(monkeypatch):
+    # Ces configs sont écrites pour Spark ; le défaut du produit (polars) a son test.
+    monkeypatch.setenv(DEFAULT_ENGINE_ENV, "spark")
 
 
 # ---------------------------------------------------------------------------
@@ -182,10 +183,12 @@ def test_p5_2_accepted_values_is_refused_on_fractional_types_only():
 # ---------------------------------------------------------------------------
 
 
-def test_p5_2_engine_defaults_to_spark(monkeypatch):
+def test_p5_2_engine_follows_the_engine_default(monkeypatch):
     assert SourceConfig.model_validate(_config()).engine == "spark"
     monkeypatch.setenv(DEFAULT_ENGINE_ENV, "polars")
-    assert SourceConfig.model_validate(_config()).engine == "polars"
+    assert SourceConfig.model_validate(_config(options={"has_header": True})).engine == "polars"
+    monkeypatch.delenv(DEFAULT_ENGINE_ENV)  # P5-8 : polars sans la variable
+    assert SourceConfig.model_validate(_config(options={})).engine == "polars"
 
 
 def test_p5_2_source_engine_wins_over_the_environment(monkeypatch):

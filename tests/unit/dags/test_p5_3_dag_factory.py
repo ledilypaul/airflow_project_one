@@ -334,12 +334,12 @@ def test_p5_3_job_env_vars_carry_the_engine_default_and_the_config_root(monkeypa
     monkeypatch.setenv("PIPELINE_CONFIG_ROOT", str(tmp_path))
     assert job_env_vars() == {
         "PYTHONPATH": str(PROJECT_ROOT),
-        "PIPELINE_DEFAULT_ENGINE": "spark",
+        "PIPELINE_DEFAULT_ENGINE": "polars",  # P5-8
         "PIPELINE_CONFIG_ROOT": str(tmp_path),
     }
 
-    monkeypatch.setenv("PIPELINE_DEFAULT_ENGINE", "polars")
-    assert job_env_vars()["PIPELINE_DEFAULT_ENGINE"] == "polars"
+    monkeypatch.setenv("PIPELINE_DEFAULT_ENGINE", "spark")
+    assert job_env_vars()["PIPELINE_DEFAULT_ENGINE"] == "spark"
 
 
 def test_p5_3_an_unknown_default_engine_is_an_import_error_naming_the_variable(

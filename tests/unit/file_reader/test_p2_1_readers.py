@@ -268,17 +268,27 @@ def test_p2_1_every_repo_config_reads_a_synthetic_file(spark, tmp_path, config_f
     options = config.reader.options
     columns_type = config.reader.columns_type or {"col_a": "string", "col_b": "int"}
     columns = list(columns_type)
-    sep = options.get("sep", options.get("delimiter", ","))
-    encoding = options.get("encoding", options.get("charset", "UTF-8"))
+    polars = config.engine == "polars"  # P5-8 : options et lecteur du moteur Polars
+    sep = options.get("separator" if polars else "sep", options.get("delimiter", ","))
+    encoding = "utf-8" if polars else options.get("encoding", options.get("charset", "UTF-8"))
+    header = options.get("has_header", True) if polars else options.get("header")
 
     data_file = tmp_path / _synthetic_file_name(config.source.patterns[0])
-    lines = [sep.join(columns)] if options.get("header") else []
+    lines = [sep.join(columns)] if header else []
     lines.append(sep.join(SAMPLE_VALUES[columns_type[column]] for column in columns))
     data_file.write_bytes(("\n".join(lines) + "\n").encode(encoding))
 
     reader = BaseFileReader(spark, config_path=EXAMPLES_CONFIG_ROOT)
     assert reader.get_config(str(data_file)).source.name == config.source.name
 
+    if polars:
+        from pipeline.engine.polars.reader import read_file
+
+        frame = read_file(str(data_file), reader.get_config(str(data_file))).collect()
+        assert frame.height == 1
+        assert frame.width == len(columns)
+        assert None not in frame.row(0), frame
+        return
     df = reader.read_file(str(data_file))
 
     assert df.count() == 1

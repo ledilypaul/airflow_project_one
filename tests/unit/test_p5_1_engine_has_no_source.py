@@ -27,6 +27,7 @@ def test_p5_1_repo_config_has_no_dedicated_source():
     assert {p.name for p in (ROOT / "examples" / "config" / "sources").glob("*.yaml")} == {
         "imdb.yaml",
         "orders.yaml",
+        "orders_polars.yaml",  # P5-8 : la même table, moteur Polars
     }
 
 

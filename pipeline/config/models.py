@@ -263,6 +263,33 @@ class ListingSection(_StrictModel):
     )
 
 
+# Quantités Kubernetes (P5-8) : `512Mi`, `4Gi`, `2`, `500m`.
+_MEMORY_QUANTITY = r"^[0-9]+(\.[0-9]+)?(Ki|Mi|Gi|Ti|k|M|G|T)?$"
+_CPU_QUANTITY = r"^([0-9]+(\.[0-9]+)?|[0-9]+m)$"
+
+
+class ExecutionSection(_StrictModel):
+    """Ressources du pod de la tâche Polars sur Kubernetes (P5-8) : traduites en
+    `pod_override` pour le KubernetesExecutor, ignorées par un autre exécuteur.
+    La mémoire est demandée et plafonnée (un dépassement tue le pod, pas le nœud),
+    le CPU seulement demandé (pas de bridage)."""
+
+    memory: str | None = Field(
+        default=None, pattern=_MEMORY_QUANTITY, description="Mémoire du pod (`4Gi`, `512Mi`)."
+    )
+    cpu: str | None = Field(
+        default=None, pattern=_CPU_QUANTITY, description="CPU demandé (`2`, `500m`)."
+    )
+
+    @field_validator("cpu", mode="before")
+    @classmethod
+    def _cpu_as_text(cls, value: Any) -> Any:
+        # `cpu: 2` sans guillemets est un entier en YAML.
+        if isinstance(value, bool):
+            return value
+        return str(value) if isinstance(value, int | float) else value
+
+
 class DbtSection(_StrictModel):
     generate: bool = Field(
         default=True,
@@ -295,6 +322,8 @@ class SourceConfig(_StrictModel):
     tags: list[Tag] = Field(default_factory=list, description="Étiquettes du DAG dans l'UI.")
     # P5-4 : couche staging dbt générée depuis cette config.
     dbt: DbtSection = Field(default_factory=DbtSection)
+    # P5-8 : ressources du pod de la tâche Polars (KubernetesExecutor).
+    execution: ExecutionSection | None = None
 
     def _require_storage(self) -> StorageSection:
         if self.storage is None:  # seulement via model_construct, sans validation
@@ -304,7 +333,7 @@ class SourceConfig(_StrictModel):
     @property
     def engine(self) -> Engine:
         """Moteur de la source : `source.engine`, sinon `PIPELINE_DEFAULT_ENGINE`
-        (lue à chaque appel), sinon `spark`.
+        (lue à chaque appel), sinon `polars` (P5-8).
 
         Raises:
             ValueError: variable d'environnement invalide.
@@ -425,6 +454,11 @@ class SourceConfig(_StrictModel):
                 self.reader.columns_type,
                 self.storage.staging_path if self.storage is not None else None,
                 engine,
+            )
+        if self.execution is not None and engine != "polars":
+            problems.append(
+                f"execution : réservé au moteur polars (moteur {engine!r}) ; les ressources "
+                "Spark viennent du spark-defaults.conf de l'environnement"
             )
         if problems:
             raise ValueError("\n".join(problems))

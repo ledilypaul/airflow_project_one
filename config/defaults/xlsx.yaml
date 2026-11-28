@@ -4,13 +4,16 @@ source:
   name: default_xlsx
   format: xlsx
   patterns: ["*.xlsx"]
+  # P5-8 : déclaré, pour que ce repli reste valide quel que soit PIPELINE_DEFAULT_ENGINE.
+  engine: polars
 
 reader:
-  # Options de pyspark.pandas.read_excel (pandas), pas des options Spark.
+  # Options de pl.read_excel (moteur polars) : en-tête sur la première ligne, et
+  # `infer_schema_length: 0` lit toutes les colonnes en texte (comme `dtype: str`
+  # du moteur Spark, pandas).
   options:
-    # Index 0-based de la ligne d'en-tête : 1 sauterait la première ligne de données (C-NEW1).
-    header: 0
-    dtype: str
+    has_header: true
+    infer_schema_length: 0
 
 # Zone raw seulement (P2-2) : un fichier sans config dédiée est conservé tel
 # qu'il a été lu, rien n'est perdu en silence. Pas de zone staging : aucun
