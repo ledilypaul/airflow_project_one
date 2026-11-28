@@ -4,6 +4,8 @@ source:
   name: default_parquet
   format: parquet
   patterns: ["*.parquet"]
+  # P5-8 : déclaré, pour que ce repli reste valide quel que soit PIPELINE_DEFAULT_ENGINE.
+  engine: polars
 
 reader:
   options: {}

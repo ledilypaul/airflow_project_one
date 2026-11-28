@@ -162,3 +162,25 @@ def test_p3_2_sonar_toolbox_has_a_storage_limit():
     resources = _project()["toolbox"]["resources"]
     assert resources["requests"]["ephemeral-storage"]
     assert resources["limits"]["ephemeral-storage"]
+
+
+def test_p5_8_polars_job_reaches_file_list_from_the_worker_pod():
+    """P5-8: the Polars job runs in the worker pod: the DB_* of the Spark driver
+    (project chart, fileListDb), the password by secretKeyRef only."""
+    import yaml
+
+    project = yaml.safe_load(
+        (Path(__file__).resolve().parents[2] / "deploy/k8s/charts/project/values.yaml").read_text()
+    )
+    db, postgres = project["fileListDb"], project["postgres"]
+    worker_env = {e["name"]: e for e in _airflow()["workers"]["kubernetes"]["env"]}
+    assert worker_env["DB_HOST"]["value"] == postgres["serviceName"]
+    assert worker_env["DB_PORT"]["value"] == str(db["port"])
+    assert worker_env["DB_NAME"]["value"] == db["name"]
+    assert worker_env["DB_USER"]["value"] == db["user"]
+    assert "value" not in worker_env["DB_PASSWORD"]
+    assert worker_env["DB_PASSWORD"]["valueFrom"]["secretKeyRef"] == {
+        "name": db["secretName"],
+        "key": db["secretKey"],
+    }
+    assert not any(e["name"].startswith("DB_") for e in _airflow()["env"])

@@ -20,7 +20,8 @@ DAG factory (P5-3): one DAG `ingest__<source>` per YAML of `config/sources/`, pl
   (run id, source name) and writes the lake. For a source `engine: polars` (P5-8),
   `polars_read_files` runs the Polars job in a subprocess instead, in the `polars`
   pool, with the same exit codes and the same retry rule (utils/polars_task.py).
-  `ingest__unmatched` uses the engine default (`PIPELINE_DEFAULT_ENGINE`).
+  `ingest__unmatched` uses the engine of the default configs (`engine: polars`).
+  `execution` (memory, cpu) becomes the `pod_override` of the Polars task (KubernetesExecutor).
 - `publish_lake_staging` (sources with a `staging_path` only): emits the Asset
   `lake_staging__<source>` when at least one file of the run is `processed`
   (`all_done`: one file failing for good must not block dbt forever). `transform_dag`
@@ -163,6 +164,7 @@ def _add_read_tasks(
     *,
     engine: str,
     targets: list[str],
+    executor_config: dict[str, Any] | None = None,
 ) -> None:
     """`insert_files` -> the read task of `engine` -> publish / guard, after the
     `listed` task. `targets`: the lake tables the job writes (Polars lineage)."""
@@ -173,7 +175,7 @@ def _add_read_tasks(
 
     if engine == "polars":
 
-        @task(task_id=POLARS_TASK_ID, pool=POLARS_POOL)
+        @task(task_id=POLARS_TASK_ID, pool=POLARS_POOL, executor_config=executor_config or {})
         def polars_read_files(application_args: list[str], source_files: list[str]) -> int:
             from airflow.sdk import get_current_context
 
@@ -188,6 +190,23 @@ def _add_read_tasks(
     else:
         read_files = _spark_read_files(insert_files(listed), spark_settings)
     _add_guard_and_publish(read_files, engine, source_name, asset_name)
+
+
+def polars_executor_config(config: SourceConfig) -> dict[str, Any] | None:
+    """`executor_config` of the Polars task from `execution` (P5-8): a `pod_override`
+    of the `base` container, read by the KubernetesExecutor only (the other
+    executors ignore it). Memory requested and limited, CPU requested only."""
+    execution = config.execution
+    if execution is None or (execution.memory is None and execution.cpu is None):
+        return None
+    from kubernetes.client import models as k8s
+
+    requests = {k: v for k, v in (("memory", execution.memory), ("cpu", execution.cpu)) if v}
+    limits = {"memory": execution.memory} if execution.memory else None
+    container = k8s.V1Container(
+        name="base", resources=k8s.V1ResourceRequirements(requests=requests, limits=limits)
+    )
+    return {"pod_override": k8s.V1Pod(spec=k8s.V1PodSpec(containers=[container]))}
 
 
 def _spark_read_files(application_args: Any, spark_settings: dict[str, Any]) -> Any:
@@ -310,11 +329,22 @@ def build_source_dag(
             spark_settings,
             engine=config.engine,
             targets=[t for t in targets if t is not None],
+            executor_config=polars_executor_config(config),
         )
     # Airflow checks the schedule (`99 99 * * *`) here, not when the DAG is created:
     # raised later, by the DagBag, it would be an import error of the whole file.
     dag.validate()
     return dag
+
+
+def _defaults_engine(registry: SourceRegistry) -> str:
+    """The engine of the default configs (they declare `engine: polars` since P5-8);
+    the engine default when they differ (the files of the others then fail)."""
+    engines = {loaded.config.engine for loaded in registry.defaults}
+    if len(engines) == 1:
+        return engines.pop()
+    log.warning("default configs with several engines %s: using the engine default", engines)
+    return default_engine()
 
 
 def build_unmatched_dag(
@@ -346,7 +376,7 @@ def build_unmatched_dag(
             UNMATCHED_SOURCE,
             None,
             spark_settings,
-            engine=default_engine(),
+            engine=_defaults_engine(registry),
             targets=[loaded.config.raw_target for loaded in registry.defaults],
         )
     return dag
@@ -383,6 +413,9 @@ def build_dags(config_root: Path | str | None = None) -> dict[str, DAG]:
             import error is the right signal).
     """
     root = Path(config_root) if config_root is not None else default_config_root()
+    # A wrong PIPELINE_DEFAULT_ENGINE is a global misconfiguration: an import error
+    # of this file, not one invalid DAG per source (P5-3).
+    default_engine()
     registry, invalid = SourceRegistry.load_valid(root)
     default_dirs = default_directories(root)
     spark_settings = openlineage_spark_settings()

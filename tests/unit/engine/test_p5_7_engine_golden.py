@@ -88,7 +88,9 @@ def setup(tmp_path_factory):
     configs = [
         yaml.safe_load(p.read_text())
         for p in sorted((PROJECT_ROOT / "examples/config/sources").glob("*.yaml"))
-    ] + [STRICT]
+    ]
+    # Les sources d'exemple Spark seulement (P5-8 : orders_polars est déjà Polars).
+    configs = [c for c in configs if c["source"].get("engine") == "spark"] + [STRICT]
     for engine in ("spark", "polars"):
         sources = base / engine / "config" / "sources"
         sources.mkdir(parents=True)
@@ -100,7 +102,8 @@ def setup(tmp_path_factory):
     data = base / "data"
     data.mkdir()
     for sample in (PROJECT_ROOT / "examples/data").glob("*.csv"):
-        shutil.copy(sample, data)
+        if not sample.name.startswith("polars_"):
+            shutil.copy(sample, data)
     for name, text in FILES.items():
         (data / name).write_text(text)
     rows = [{"id": i, "file_path": str(p)} for i, p in enumerate(sorted(data.iterdir()), 10)]

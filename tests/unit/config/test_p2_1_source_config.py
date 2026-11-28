@@ -198,9 +198,9 @@ def test_p2_1_migrated_configs_keep_their_information():
     }
 
     txt = load_source_config(REPO_CONFIG_ROOT / "defaults" / "txt.yaml")
-    # M4: the old `infer_schema` typo is gone, the effective behaviour is kept.
-    assert txt.reader.options["inferSchema"] is True
-    assert "infer_schema" not in txt.reader.options
+    # P5-8: the defaults are Polars configs (declared), inference by Polars' default.
+    assert txt.engine == "polars"
+    assert txt.reader.options == {"has_header": True, "separator": ","}
 
 
 @pytest.mark.parametrize(

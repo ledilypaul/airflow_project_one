@@ -4,12 +4,14 @@ source:
   name: default_csv
   format: csv
   patterns: ["*.csv"]
+  # P5-8 : déclaré, pour que ce repli reste valide quel que soit PIPELINE_DEFAULT_ENGINE.
+  engine: polars
 
 reader:
+  # Options de pl.scan_csv (moteur polars) ; types inférés par Polars.
   options:
-    header: true
-    inferSchema: true
-    delimiter: ","
+    has_header: true
+    separator: ","
 
 # Zone raw seulement (P2-2) : un fichier sans config dédiée est conservé tel
 # qu'il a été lu, rien n'est perdu en silence. Pas de zone staging : aucun

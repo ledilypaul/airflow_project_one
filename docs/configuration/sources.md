@@ -96,9 +96,12 @@ Il n'y a **pas de format par défaut** : une extension inconnue est une erreur, 
 ## Le moteur d'une source
 
 `source.engine` vaut `spark` ou `polars`. Absent, il vient de la variable d'environnement
-`PIPELINE_DEFAULT_ENGINE`, puis de `spark`. Le moteur décide de ce qui est valide dans la config :
-les options de `reader.options` et la syntaxe des regex qualité. Il s'applique à **chaque** config,
-repli par extension compris.
+`PIPELINE_DEFAULT_ENGINE`, puis de **`polars`** (depuis P5-8 ; `spark` avant). Le moteur décide de ce
+qui est valide dans la config : les options de `reader.options` et la syntaxe des regex qualité. Il
+s'applique à **chaque** config sans moteur déclaré. Les replis de `config/defaults/` déclarent
+`engine: polars`, et les sources d'exemple le leur : ils restent valides quel que soit le défaut.
+Une source Spark existante sans `engine` doit donc déclarer `engine: spark`, ou l'installation
+garder `PIPELINE_DEFAULT_ENGINE=spark`.
 
 :::{note}
 Le DAG d'une source lance le job de son moteur : `spark_read_files` ou `polars_read_files`
@@ -109,6 +112,22 @@ autres.
 
 La config n'importe ni PySpark ni Polars : on la charge, au parsing d'un DAG par exemple, sans
 moteur installé.
+
+### Les ressources d'une source Polars : `execution`
+
+Sur Kubernetes (KubernetesExecutor), le pod de la tâche Polars reçoit les ressources de
+`execution`. Un autre exécuteur les ignore. La mémoire est demandée **et** plafonnée (un dépassement
+tue le pod, pas le nœud) ; le CPU est seulement demandé (jamais bridé). Refusé pour une source Spark :
+ses ressources viennent du `spark-defaults.conf` de l'environnement.
+
+```yaml
+source: {name: orders_polars, format: csv, patterns: ["polars_orders_*.csv"], engine: polars}
+reader: {options: {has_header: true}}
+storage: {format: parquet, mode: overwrite, raw_path: raw/}
+execution:
+  memory: 4Gi   # 512Mi, 4Gi... (quantité Kubernetes)
+  cpu: "2"      # 2, 500m...
+```
 
 ## Les options de lecture
 

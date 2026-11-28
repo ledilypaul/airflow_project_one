@@ -163,7 +163,11 @@ def test_p5_3_load_valid_of_a_clean_root_has_no_invalid_config():
     registry, invalid = SourceRegistry.load_valid(PROJECT_ROOT / "examples" / "config")
 
     assert invalid == {}
-    assert sorted(loaded.name for loaded in registry.sources) == ["imdb_movies", "orders"]
+    assert sorted(loaded.name for loaded in registry.sources) == [
+        "imdb_movies",
+        "orders",
+        "orders_polars",
+    ]
     assert {loaded.name for loaded in registry.defaults} >= {"default_csv", "default_parquet"}
 
 

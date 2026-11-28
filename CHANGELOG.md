@@ -23,6 +23,16 @@ Versioning : [Semantic Versioning](https://semver.org/lang/fr/) — `MAJOR.MINOR
 
 > Changements en cours, pas encore versionnés.
 
+### Added
+
+- **Moteur Polars** (P5-7, P5-8) — lecture, nettoyage, contrôles qualité et écriture du lake, mêmes résultats que Spark (test doré) ; tâche `polars_read_files` dans le DAG d'une source `engine: polars` (sous-processus, pool `polars`, mêmes codes de sortie). Section `execution: {memory, cpu}` : ressources du pod sur Kubernetes. Source d'exemple `orders_polars`, dans la même table qu'`orders`.
+- Groupe de dépendances `spark` (PySpark, pandas), installé par défaut ; job CI `polars-only` (P5-8).
+
+### Changed
+
+- **Moteur par défaut : `polars`** (P5-8). Une source sans `source.engine` est lue par Polars : déclarer `engine: spark` sur une source aux options Spark, ou garder `PIPELINE_DEFAULT_ENGINE=spark`. Les replis `config/defaults/` sont des configs Polars (`engine: polars`) ; `ingest__unmatched` lance le job Polars.
+- Session Spark du job en UTC (`spark.sql.session.timeZone`) : un horodatage sans décalage lu par Spark hors UTC change de valeur.
+
 ---
 
 ## [0.5.0] — 2026-11-28

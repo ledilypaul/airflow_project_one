@@ -1,0 +1,46 @@
+# Source d'exemple lue par le moteur Polars (P5-8). Elle écrit dans la même table
+# que `orders` (Spark) : le lake, puis stg_orders__current (dbt), mélangent les
+# partitions des deux moteurs, ce que P5-7 garantit identiques.
+source:
+  name: orders_polars
+  format: csv
+  patterns: ["polars_orders_*.csv"]
+  engine: polars
+
+reader:
+  # Options de pl.scan_csv. L'en-tête est toujours comparé à columns_type
+  # (pas d'équivalent de enforceSchema: true en Polars).
+  options:
+    has_header: true
+    separator: ","
+  # Même schéma que orders.yaml : la table et son contrat dbt sont partagés.
+  columns_type:
+    order_id: int
+    customer: string
+    amount: double
+    order_date: date
+
+storage:
+  table_name: orders
+  format: parquet
+  mode: overwrite
+  raw_path: "raw/"
+  staging_path: "staging/"
+
+quality:
+  checks:
+    - type: not_null
+      column: order_id
+      severity: warn
+    - type: unique
+      columns: [order_id]
+      severity: warn
+    - type: row_count
+      min: 1
+      severity: warn
+
+# Exemple de ressources par source (P5-8) : le pod de la tâche Polars sur
+# Kubernetes (KubernetesExecutor) ; ignoré par un autre exécuteur.
+execution:
+  memory: 1Gi
+  cpu: "1"

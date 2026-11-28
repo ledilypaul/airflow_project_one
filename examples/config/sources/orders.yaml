@@ -6,6 +6,8 @@ source:
   # (motif du fichier d'exemple). Limité aux
   # .csv, comme le format déclaré ci-dessus.
   patterns: ["orders_*.csv"]
+  # P5-8 : moteur déclaré (le défaut est polars) ; les options ci-dessous sont Spark.
+  engine: spark
 
 reader:
   # Options Spark CSV, passées telles quelles (liste blanche :
