@@ -1,7 +1,7 @@
 # airflow_project_one
 
-Pipeline d'ingestion de fichiers orchestré par **Apache Airflow 3**, exécuté par **Apache Spark**
-et prolongé par **dbt** : des fichiers déposés dans un dossier deviennent un *lake* Parquet
+Pipeline d'ingestion de fichiers orchestré par **Apache Airflow 3**, exécuté par **Polars** (défaut) ou
+**Apache Spark**, et prolongé par **dbt** : des fichiers déposés dans un dossier deviennent un *lake* Parquet
 partitionné (zones `raw`, `staging` et résultats de qualité), puis des tables DuckDB prêtes à
 l'analyse, avec le lignage de bout en bout.
 
@@ -10,7 +10,7 @@ flowchart LR
     src[("Fichiers sources<br/>data/")] --> I["ingest__SOURCE<br/>un DAG par YAML"]
     I -->|"lignes pending"| FL[("Postgres<br/>file_list")]
     FL --> J
-    I -->|"spark-submit"| J["Job Spark<br/>read_files_job"]
+    I -->|"sous-processus ou spark-submit"| J["Job Polars ou Spark"]
     J --> Lake[("Lake Parquet<br/>raw · staging · quality")]
     I -. "Asset lake_staging__SOURCE" .-> T["transform_dag<br/>dbt via Cosmos"]
     Lake --> T
