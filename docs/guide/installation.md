@@ -31,17 +31,24 @@ uv sync
 fonctionne sans `PYTHONPATH`), Airflow et les outils de développement. Préfixez ensuite vos
 commandes par `uv run`, ou activez `.venv`.
 
-Pour un environnement **Spark seul**, sans Airflow :
+Pour un environnement **sans Airflow**, ou **sans Spark** (moteur Polars seul, P5-8) :
 
 ```bash
 uv sync --no-group airflow
+uv sync --no-group spark
 ```
+
+Sans le groupe `spark`, le fournisseur Spark d'Airflow installe encore `pyspark-client` (le client
+Spark Connect, sans JVM) ; le job Polars ne l'utilise pas. Le cœur seul
+(`uv sync --no-default-groups`) n'a ni Spark ni Airflow : c'est ce que vérifie le job CI
+`polars-only`.
 
 Les groupes de dépendances sont les suivants.
 
 | Groupe | Contenu | Installé par `uv sync` |
 |---|---|---|
-| *(projet)* | PySpark, pandas, pyarrow, SQLAlchemy, Pydantic… | oui |
+| *(projet)* | Polars, pyarrow, SQLAlchemy, Pydantic… : le job Polars | oui |
+| `spark` | PySpark, pandas (`<3`) : le job Spark | oui |
 | `airflow` | Airflow 3.4.0, providers (Postgres, Spark, OpenLineage, Kubernetes), Cosmos | oui |
 | `dev` | pytest, ruff, pre-commit | oui |
 | `docs` | Sphinx et son thème | non : `uv sync --group docs` |
@@ -85,8 +92,8 @@ make airflow       # génère le manifest dbt puis lance Airflow : http://localh
 
 - la Connection `file_list_db` (Postgres), construite depuis `.env` ;
 - la Connection `spark_default` (type `spark`, hôte `local[*]`) ;
-- les pools de `deploy/airflow/pools.json` : `spark` (une application Spark à la fois en local) et
-  `dbt_duckdb` (un seul écrivain DuckDB).
+- les pools de `deploy/airflow/pools.json` : `spark` (une application Spark à la fois en local),
+  `polars` (un job Polars à la fois) et `dbt_duckdb` (un seul écrivain DuckDB).
 
 Airflow tourne ici en mode `standalone` : le serveur d'API, le scheduler, le processeur de DAGs et
 le triggerer dans un seul processus. Il affiche au démarrage le mot de passe généré du compte

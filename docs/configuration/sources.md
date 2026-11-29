@@ -96,18 +96,38 @@ Il n'y a **pas de format par défaut** : une extension inconnue est une erreur, 
 ## Le moteur d'une source
 
 `source.engine` vaut `spark` ou `polars`. Absent, il vient de la variable d'environnement
-`PIPELINE_DEFAULT_ENGINE`, puis de `spark`. Le moteur décide de ce qui est valide dans la config :
-les options de `reader.options` et la syntaxe des regex qualité. Il s'applique à **chaque** config,
-repli par extension compris.
+`PIPELINE_DEFAULT_ENGINE`, puis de **`polars`** (depuis P5-8 ; `spark` avant). Le moteur décide de ce
+qui est valide dans la config : les options de `reader.options` et la syntaxe des regex qualité. Il
+s'applique à **chaque** config sans moteur déclaré. Les replis de `config/defaults/` déclarent
+`engine: polars`, et les sources d'exemple le leur : ils restent valides quel que soit le défaut.
+Une source Spark existante sans `engine` doit donc déclarer `engine: spark`, ou l'installation
+garder `PIPELINE_DEFAULT_ENGINE=spark`.
 
 :::{note}
-Seul Spark exécute des fichiers aujourd'hui : le moteur Polars arrive avec le backlog P5-7. Une
-source `engine: polars` se valide et se charge, mais le job Spark marque ses fichiers `failed`
-(`la source ... déclare le moteur 'polars'`). Elle ne change rien pour les sources Spark.
+Le DAG d'une source lance le job de son moteur : `spark_read_files` ou `polars_read_files`
+(P5-8). Le job Polars (`uv run python -m pipeline.jobs.polars_job --run-id=<id>`) écrit le même
+lake que Spark. Un job ne lit que les sources de son moteur : il marque `failed` les fichiers des
+autres.
 :::
 
 La config n'importe ni PySpark ni Polars : on la charge, au parsing d'un DAG par exemple, sans
 moteur installé.
+
+### Les ressources d'une source Polars : `execution`
+
+Sur Kubernetes (KubernetesExecutor), le pod de la tâche Polars reçoit les ressources de
+`execution`. Un autre exécuteur les ignore. La mémoire est demandée **et** plafonnée (un dépassement
+tue le pod, pas le nœud) ; le CPU est seulement demandé (jamais bridé). Refusé pour une source Spark :
+ses ressources viennent du `spark-defaults.conf` de l'environnement.
+
+```yaml
+source: {name: orders_polars, format: csv, patterns: ["polars_orders_*.csv"], engine: polars}
+reader: {options: {has_header: true}}
+storage: {format: parquet, mode: overwrite, raw_path: raw/}
+execution:
+  memory: 4Gi   # 512Mi, 4Gi... (quantité Kubernetes)
+  cpu: "2"      # 2, 500m...
+```
 
 ## Les options de lecture
 
@@ -166,6 +186,13 @@ Les types sont **neutres**, communs à tous les moteurs ; la table de `pipeline/
 
 Une colonne d'identifiants qui dépasse 2³¹ se déclare `long` (`int` reste sur 32 bits). La
 conversion en objets de moteur se fait dans le moteur (`pipeline/engine/spark/types.py`).
+
+**Même résultat avec les deux moteurs.** Avec Polars, le fichier est lu en texte puis converti
+selon les règles de Spark : une valeur non convertible devient null, `""` devient null, un `double`
+accepte des espaces autour, `NaN` et `Infinity` mais pas `nan`, une `date` accepte `2026-11` ou
+une heure à la suite. Un `timestamp` sans décalage est pris en **UTC** par les deux moteurs. Sont lus null par Polars, mais pas par Spark : les nombres hexadécimaux, les
+années hors de 4 chiffres et les fuseaux nommés (`UTC`, `Europe/Paris`). Polars compare toujours
+l'en-tête aux colonnes déclarées, comme Spark avec `enforceSchema: false`.
 
 Seuls les types **atomiques** sont acceptés : le lecteur CSV de Spark ne sait pas lire un tableau, une map ni une
 structure. Une colonne de liste comme `genre_list` (IMDB) est donc lue en `string`, puis découpée

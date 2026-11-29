@@ -65,7 +65,7 @@ def _dbt_tasks(dag):
 # ---------------------------------------------------------------------------
 
 # Sources of examples/config with a staging zone (the unmatched DAG has none).
-STAGED_SOURCES = ["imdb_movies", "orders"]
+STAGED_SOURCES = ["imdb_movies", "orders", "orders_polars"]
 
 
 @pytest.mark.parametrize("source", STAGED_SOURCES)
@@ -78,7 +78,8 @@ def test_p2_4_c2_ingest_dag_publishes_lake_staging_once_spark_is_done(dagbag, so
 
     assert [type(a) for a in publish.outlets] == [Asset]
     assert [a.name for a in publish.outlets] == [f"lake_staging__{source}"]
-    assert publish.upstream_task_ids == {"spark_read_files"}
+    read = "polars_read_files" if source == "orders_polars" else "spark_read_files"  # P5-8
+    assert publish.upstream_task_ids == {read}
     assert publish.trigger_rule == "all_done"
     # Only that final task updates the Asset.
     for other in dag.tasks:

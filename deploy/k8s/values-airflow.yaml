@@ -134,6 +134,23 @@ workers:
           secretKeyRef:
             name: airflow-connections
             key: AIRFLOW_CONN_SPARK_DEFAULT
+      # P5-8: the Polars job runs in the worker pod (a subprocess of its task) and
+      # reads file_list through DB_* (utils/db_connection.py), as the Spark driver
+      # does from spark-defaults.conf: same values (project chart, fileListDb), the
+      # password from the same Secret, by secretKeyRef, never in clear.
+      - name: DB_HOST
+        value: project-postgres
+      - name: DB_PORT
+        value: "5432"
+      - name: DB_NAME
+        value: file_list
+      - name: DB_USER
+        value: file_list
+      - name: DB_PASSWORD
+        valueFrom:
+          secretKeyRef:
+            name: file-list-db
+            key: password
     extraVolumes:
       - name: shared
         persistentVolumeClaim:

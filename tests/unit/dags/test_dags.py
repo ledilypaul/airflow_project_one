@@ -34,7 +34,9 @@ def test_no_import_errors(dagbag):
 # ingest__<source> (P5-3): the examples of examples/config, see conftest.py
 # ---------------------------------------------------------------------------
 
-EXAMPLE_INGEST_DAGS = ["ingest__imdb_movies", "ingest__orders"]
+EXAMPLE_INGEST_DAGS = ["ingest__imdb_movies", "ingest__orders", "ingest__orders_polars"]
+# P5-8 : DAG dont la source (ou les replis) a le moteur polars.
+POLARS_DAGS = {"ingest__orders_polars", "ingest__unmatched"}
 
 
 def test_one_ingest_dag_per_source_plus_unmatched(dagbag):
@@ -47,12 +49,16 @@ def test_one_ingest_dag_per_source_plus_unmatched(dagbag):
 @pytest.mark.parametrize("dag_id", [*EXAMPLE_INGEST_DAGS, "ingest__unmatched"])
 def test_ingest_dag_task_topology(dagbag, dag_id):
     dag = dagbag.dags[dag_id]
-    expected = {"list_files", "insert_files", "spark_read_files", "fail_if_spark_failed"}
+    engine = "polars" if dag_id in POLARS_DAGS else "spark"
+    read = f"{engine}_read_files"
+    expected = {"list_files", "insert_files", read, f"fail_if_{engine}_failed"}
     if dag_id != "ingest__unmatched":  # raw zone only: no staging, no Asset
         expected.add("publish_lake_staging")
     assert set(dag.task_ids) == expected
     assert dag.get_task("insert_files").upstream_task_ids == {"list_files"}
-    assert dag.get_task("spark_read_files").upstream_task_ids == {"insert_files"}
+    # P5-8: the Polars task also gets the listed files (its lineage inputs).
+    upstream = {"insert_files", "list_files"} if engine == "polars" else {"insert_files"}
+    assert dag.get_task(read).upstream_task_ids == upstream
 
 
 @pytest.mark.parametrize("dag_id", [*EXAMPLE_INGEST_DAGS, "ingest__unmatched"])

@@ -1,12 +1,12 @@
 # airflow_project_one
 
-Pipeline d'ingestion de fichiers orchestré par **Apache Airflow 3**, exécuté par **Apache Spark** et
-prolongé par **dbt** : des fichiers déposés dans un dossier deviennent un *lake* Parquet partitionné
+Pipeline d'ingestion de fichiers orchestré par **Apache Airflow 3**, exécuté par **Polars** (défaut) ou
+**Apache Spark**, et prolongé par **dbt** : des fichiers déposés dans un dossier deviennent un *lake* Parquet partitionné
 (zones `raw`, `staging` et résultats de qualité), puis des tables DuckDB, avec le lignage de bout
 en bout.
 
 ```text
-fichiers ─▶ ingest__<source> (un DAG par YAML) ─▶ job Spark ─▶ lake Parquet
+fichiers ─▶ ingest__<source> (un DAG par YAML) ─▶ job Polars ou Spark ─▶ lake Parquet
               │  file_list (Postgres)                              │
               └──────────────────────────────  tables DuckDB (marts) ◀─ transform_dag (dbt)
 ```

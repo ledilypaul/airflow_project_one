@@ -101,12 +101,8 @@ then the Java compilation of every quality regex of the registry (5, needs
 the JVM), and only then the files.
 """
 
-import argparse
 import logging
-import os
 import sys
-import threading
-import time
 from pathlib import Path
 
 # airflow-project-one est installé en mode éditable (`uv sync`), donc
@@ -128,7 +124,9 @@ try:
         EXIT_PARENT_GONE,
         EXIT_QUALITY_FAILED,
         final_exit_code,
+        parse_args,
         run,
+        start_parent_watchdog,
     )
     from storage.parquet_lake_writer import ParquetLakeWriter
     from utils.spark_session import get_spark_session
@@ -146,7 +144,9 @@ except ModuleNotFoundError:
         EXIT_PARENT_GONE,
         EXIT_QUALITY_FAILED,
         final_exit_code,
+        parse_args,
         run,
+        start_parent_watchdog,
     )
     from storage.parquet_lake_writer import ParquetLakeWriter
     from utils.spark_session import get_spark_session
@@ -172,46 +172,6 @@ log = logging.getLogger(__name__)
 CONFIG_ROOT = DEFAULT_CONFIG_ROOT
 
 
-def start_parent_watchdog(interval: float = 1.0) -> threading.Thread:
-    """Exit the process with `EXIT_PARENT_GONE` as soon as its parent dies.
-
-    P1-5 / C-1: in local/client mode `spark-submit` execs a JVM that starts
-    this script as its child. When Airflow kills the task (timeout, "mark
-    success/failed", dagrun_timeout...), `SparkSubmitHook.on_kill` sends
-    SIGKILL to the spark-submit PID only: the JVM dies but this Python driver
-    would keep running, re-parented, outside Airflow's control (pool slot
-    released, `failed` written for the remaining files while a retry runs).
-
-    A daemon thread records `os.getppid()` and checks every `interval`
-    seconds that it has not changed: once the parent is gone the process is
-    re-parented (to init or a subreaper) and its ppid changes for good. It
-    then logs an error and calls `os._exit` (no cleanup, no `finally`, no
-    status written to file_list: a retry of the run reprocesses every file
-    of the run id idempotently, P1-3). Run directly from a shell, the parent
-    is that shell: closing it stops the job the same way.
-    """
-    parent_pid = os.getppid()
-
-    def _watch() -> None:
-        while True:
-            time.sleep(interval)
-            if os.getppid() != parent_pid:
-                try:
-                    log.error(
-                        "parent process (pid %d) is gone: spark-submit was killed (Airflow "
-                        "task killed or timed out?). Exiting with code %d without updating "
-                        "file_list; a retry of the run reprocesses its files.",
-                        parent_pid,
-                        EXIT_PARENT_GONE,
-                    )
-                finally:
-                    os._exit(EXIT_PARENT_GONE)
-
-    thread = threading.Thread(target=_watch, name="parent-watchdog", daemon=True)
-    thread.start()
-    return thread
-
-
 def create_spark_engine(registry: SourceRegistry, lake_root: str) -> SparkEngine:
     spark = get_spark_session("ReadFilesJob")
     try:
@@ -226,27 +186,6 @@ def main(run_id: str, source_name: str | None = None):
     # First thing: the driver must never outlive a killed spark-submit (C-1).
     start_parent_watchdog()
     run(run_id, source_name, config_root=CONFIG_ROOT, create_engine=create_spark_engine)
-
-
-def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    """Parse the job's command line (`sys.argv[1:]` when `argv` is None).
-
-    The ingest DAG passes the run id as a single `--run-id=<value>` argument,
-    so a run id starting with `-` is not mistaken for an option (P1-4 / C-4).
-    """
-    parser = argparse.ArgumentParser(
-        description="Read files listed in the DB for a given Airflow run_id."
-    )
-    parser.add_argument(
-        "--run-id", required=True, help="dag_run_id of the ingest__<source> run to process."
-    )
-    parser.add_argument(
-        "--source-name",
-        default=None,
-        help="Only the file_list rows of this source (P5-3): the run ids of two source DAGs can "
-        "be equal. Without it, every row of the run id (make spark-job).",
-    )
-    return parser.parse_args(argv)
 
 
 if __name__ == "__main__":

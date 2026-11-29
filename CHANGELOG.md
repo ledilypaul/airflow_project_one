@@ -25,6 +25,34 @@ Versioning : [Semantic Versioning](https://semver.org/lang/fr/) — `MAJOR.MINOR
 
 ---
 
+## [1.0.0] — 2026-11-29
+
+Jalon produit : deux moteurs, Polars par défaut (`docs/audit/2026-11-23-backlog-phase5.md`, P5-7 et P5-8). Chaque entrée a sa note dans `docs/architecture/`.
+
+### Added
+
+- **Moteur Polars** (P5-7, P5-8) — lecture, nettoyage, contrôles qualité et écriture du lake, mêmes résultats que Spark (test doré) ; tâche `polars_read_files` dans le DAG d'une source `engine: polars` (sous-processus, pool `polars`, mêmes codes de sortie). Section `execution: {memory, cpu}` : ressources du pod sur Kubernetes. Source d'exemple `orders_polars`, dans la même table qu'`orders`.
+- Groupe de dépendances `spark` (PySpark, pandas), installé par défaut ; job CI `polars-only` (P5-8).
+
+### Changed
+
+- **Moteur par défaut : `polars`** (P5-8). Une source sans `source.engine` est lue par Polars : déclarer `engine: spark` sur une source aux options Spark, ou garder `PIPELINE_DEFAULT_ENGINE=spark`. Les replis `config/defaults/` sont des configs Polars (`engine: polars`) ; `ingest__unmatched` lance le job Polars.
+- Session Spark du job en UTC (`spark.sql.session.timeZone`) : un horodatage sans décalage lu par Spark hors UTC change de valeur.
+
+### Migration depuis 0.5.0
+
+1. Source avec des options Spark et sans `source.engine` : déclarer `engine: spark`, ou fixer `PIPELINE_DEFAULT_ENGINE=spark`.
+2. Relancer `make airflow-init` (pool `polars` ; sans lui, la tâche reste `scheduled`).
+3. Kubernetes : reconstruire l'image avec un nouveau `IMAGE_TAG` et relancer `make k8s-install` (variables `DB_*` dans les pods worker).
+
+### Limites connues
+
+- Le moteur Polars n'écrit que dans un lake local.
+- Il garde le fichier en mémoire à l'écriture : prévoir `execution.memory` pour les gros fichiers.
+- Kubernetes : déploiement de développement (kind, un nœud) ; xlsx indisponible avec Spark.
+
+---
+
 ## [0.5.0] — 2026-11-28
 
 Phase 5, jalon de démo (`docs/audit/2026-11-23-backlog-phase5.md`) : P5-1 à P5-4 et P5-6. Chaque entrée a sa note dans `docs/architecture/`.

@@ -14,12 +14,17 @@ P3-3: the suite never emits metrics either (OpenTelemetry, StatsD). Airflow's
 (endpoint, protocol, headers, exporter...) and the other
 `AIRFLOW__METRICS__*` / `AIRFLOW__TRACES__*` ones are dropped, so that a shell
 set up for `make airflow` cannot send the tests' DAG runs to a collector.
+
+P5-8: the suite runs with `PIPELINE_DEFAULT_ENGINE=spark`, the engine its inline
+configs (Spark option names, no `source.engine`) are written for. The default of
+the product is `polars`: the tests of the default itself unset the variable.
 """
 
 import os
 
 # P5-1: the suite reads the repo config root, never the shell's.
 os.environ.pop("PIPELINE_CONFIG_ROOT", None)
+os.environ["PIPELINE_DEFAULT_ENGINE"] = "spark"
 os.environ["AIRFLOW__METRICS__OTEL_ON"] = "False"
 os.environ["AIRFLOW__TRACES__OTEL_ON"] = "False"
 for _name in [

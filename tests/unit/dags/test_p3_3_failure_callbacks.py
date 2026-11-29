@@ -26,6 +26,7 @@ DAG_IDS = ["ingest__imdb_movies", "ingest__orders", "ingest__unmatched", "transf
 # Sentinel of the ingest DAGs: it fails on purpose when the Spark task failed, the
 # failing task has already reported itself.
 SENTINEL_TASK_ID = "fail_if_spark_failed"
+SENTINEL_TASK_IDS = {SENTINEL_TASK_ID, "fail_if_polars_failed"}  # P5-8
 
 
 @pytest.fixture(autouse=True)
@@ -57,7 +58,7 @@ def test_p3_3_every_task_and_the_dag_report_their_failure(dagbag, dag_id):
     missing = [
         t.task_id
         for t in dag.tasks
-        if not _callbacks(t.on_failure_callback) and t.task_id != SENTINEL_TASK_ID
+        if not _callbacks(t.on_failure_callback) and t.task_id not in SENTINEL_TASK_IDS
     ]
     assert not missing, f"{dag_id}: tasks without on_failure_callback: {missing}"
 
