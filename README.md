@@ -1,5 +1,11 @@
 # airflow_project_one
 
+[![CI](https://github.com/ledilypaul/airflow_project_one/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ledilypaul/airflow_project_one/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/ledilypaul/airflow_project_one)](https://github.com/ledilypaul/airflow_project_one/releases/latest)
+[![Python](https://img.shields.io/badge/python-3.12%20%7C%203.13-blue)](pyproject.toml)
+[![Licence](https://img.shields.io/badge/licence-Apache--2.0-blue)](LICENSE)
+[![Documentation](https://img.shields.io/badge/docs-GitHub%20Pages-informational)](https://ledilypaul.github.io/airflow_project_one/)
+
 Pipeline d'ingestion de fichiers orchestré par **Apache Airflow 3**, exécuté par **Polars** (défaut) ou
 **Apache Spark**, et prolongé par **dbt** : des fichiers déposés dans un dossier deviennent un *lake* Parquet partitionné
 (zones `raw`, `staging` et résultats de qualité), puis des tables DuckDB, avec le lignage de bout
@@ -37,7 +43,9 @@ un `schedule` dans son YAML) : le reste se déclenche seul.
 
 ## Documentation
 
-La documentation complète est dans [`docs/`](docs/index.md), construite avec Sphinx :
+La documentation est publiée sur **<https://ledilypaul.github.io/airflow_project_one/>**
+(mise à jour à chaque push sur `main`). Ses sources sont dans [`docs/`](docs/index.md), construites avec
+Sphinx :
 
 ```bash
 make docs          # HTML dans docs/_build/html
@@ -56,3 +64,17 @@ la référence de l'API Python.
 Une branche `feat/...` ou `fix/...` par changement, une PR, un test de non-régression pour chaque
 correctif. Les règles et les conventions sont dans la page *Contribuer* de la documentation et dans
 [`CLAUDE.md`](CLAUDE.md).
+
+## Image Docker
+
+Chaque version publie l'image du projet (Airflow, projet, dbt, Spark) sur GitHub Container Registry :
+
+```bash
+docker pull ghcr.io/ledilypaul/airflow_project_one:<version>
+```
+
+C'est l'image du déploiement Kubernetes de développement (voir la page *Kubernetes*).
+
+## Licence
+
+Distribué sous licence [Apache 2.0](LICENSE).

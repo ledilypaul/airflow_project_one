@@ -32,10 +32,16 @@ USES_LINE = re.compile(r"^\s*-?\s*uses:\s*(?P<ref>\S+)(?P<rest>.*)$")
 VERSION_COMMENT = re.compile(r"#\s*v\d+(\.\d+)*")
 
 WORKFLOW_FILES = sorted(WORKFLOWS_DIR.glob("*.y*ml"))
-# (workflow file, job) -> permissions it may add to `contents: read`.
+# (workflow file, job) -> permissions it may add to `contents: read` (or put in its place,
+# for `contents` itself).
 ALLOWED_JOB_PERMISSIONS = {
     ("ci.yml", "gitleaks"): {"pull-requests": "read"},
     ("openlineage-jar-watch.yml", "watch"): {"issues": "write"},
+    # Release: push the image to GHCR, then create the GitHub release (two separate jobs).
+    ("release.yml", "image"): {"packages": "write"},
+    ("release.yml", "github-release"): {"contents": "write"},
+    # GitHub Pages: the deploy job only, never the one that runs `make docs`.
+    ("docs-pages.yml", "deploy"): {"pages": "write", "id-token": "write"},
 }
 
 
@@ -63,7 +69,7 @@ def _ignored(update: dict) -> dict[str, set[str]]:
 
 def test_p3_4_workflows_exist():
     names = {p.name for p in WORKFLOW_FILES}
-    assert {"ci.yml", "openlineage-jar-watch.yml"} <= names
+    assert {"ci.yml", "openlineage-jar-watch.yml", "release.yml", "docs-pages.yml"} <= names
 
 
 @pytest.mark.parametrize("workflow", WORKFLOW_FILES, ids=lambda p: p.name)
@@ -76,8 +82,9 @@ def test_p3_4_workflow_token_is_read_only(workflow):
         job_permissions = job.get("permissions")
         if job_permissions is None:
             continue
-        extra = {k: v for k, v in job_permissions.items() if k != "contents"}
-        assert job_permissions.get("contents") == "read", f"{workflow.name}:{job_id}"
+        # `contents` is always declared: a job-level block replaces the workflow's one.
+        assert "contents" in job_permissions, f"{workflow.name}:{job_id}"
+        extra = {k: v for k, v in job_permissions.items() if (k, v) != ("contents", "read")}
         assert extra == ALLOWED_JOB_PERMISSIONS.get((workflow.name, job_id), {}), (
             f"{workflow.name}:{job_id} asks for permissions beyond the allow-list"
         )
@@ -299,3 +306,21 @@ def test_p3_4_gitleaksignore_lists_fingerprints_only():
         assert fingerprint.fullmatch(entry), f"not a commit:file:rule:line fingerprint: {entry!r}"
     # airflow.cfg is no longer tracked and stays ignored: the findings are history only
     assert "airflow.cfg" in (PROJECT_ROOT / ".gitignore").read_text().splitlines()
+
+
+def test_release_workflow_never_interpolates_the_tag_in_a_script():
+    # The tag comes from a push or a manual input: it goes through `env:` and is validated
+    # (vX.Y.Z) before any use, never `${{ ... }}` inside a `run:` (script injection).
+    jobs = _load(WORKFLOWS_DIR / "release.yml")["jobs"]
+    for job_id, job in jobs.items():
+        for step in job["steps"]:
+            assert "${{" not in step.get("run", ""), f"release.yml:{job_id}:{step.get('name')}"
+    validate = jobs["check"]["steps"][0]["run"]
+    assert "^v([0-9]+\\.[0-9]+\\.[0-9]+)$" in validate
+
+
+def test_release_workflow_checks_the_version_before_publishing():
+    jobs = _load(WORKFLOWS_DIR / "release.yml")["jobs"]
+    assert "scripts/release_notes.py" in str(jobs["check"]["steps"])
+    assert jobs["image"]["needs"] == "check"
+    assert set(jobs["github-release"]["needs"]) == {"check", "image"}

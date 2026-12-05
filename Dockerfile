@@ -68,6 +68,11 @@ FROM ${JRE_IMAGE} AS jre
 
 FROM ${AIRFLOW_IMAGE}
 
+# OCI labels: GHCR links the published image to the repository through `source`.
+LABEL org.opencontainers.image.source="https://github.com/ledilypaul/airflow_project_one" \
+      org.opencontainers.image.licenses="Apache-2.0" \
+      org.opencontainers.image.description="airflow_project_one: Airflow 3, Polars or Spark, dbt (development image)"
+
 USER root
 # tini: Spark's Kubernetes entrypoint runs the driver and the executors under
 # /usr/bin/tini (Debian package, from the signed Debian archive of the base image).
