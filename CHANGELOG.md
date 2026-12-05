@@ -23,6 +23,17 @@ Versioning : [Semantic Versioning](https://semver.org/lang/fr/) — `MAJOR.MINOR
 
 > Changements en cours, pas encore versionnés.
 
+### Added
+
+- **Licence Apache 2.0** (`LICENSE`, `license` dans `pyproject.toml`, labels OCI de l'image).
+- **Workflow `release.yml`** : un tag `vX.Y.Z` publie l'image sur `ghcr.io/ledilypaul/airflow_project_one:X.Y.Z`, puis la release GitHub avec le wheel, le sdist et les notes de cette section du CHANGELOG (`scripts/release_notes.py`, qui refuse un tag différent de la version de `pyproject.toml`). Relançable à la main sur un tag existant.
+- **Workflow `docs-pages.yml`** : la documentation est publiée sur GitHub Pages à chaque push sur `main`.
+
+### Changed
+
+- `SECURITY.md` : versions maintenues et signalement privé des vulnérabilités (remplace le modèle GitHub).
+- README : badges, liens vers la documentation publiée, l'image et la licence.
+
 ---
 
 ## [1.0.0] — 2026-11-29

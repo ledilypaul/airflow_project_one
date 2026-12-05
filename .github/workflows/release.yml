@@ -1,0 +1,128 @@
+name: Release
+
+# Publie une version à partir d'un tag vX.Y.Z : l'image du projet sur GHCR, puis la release
+# GitHub (wheel, sdist, notes reprises de la section du CHANGELOG). Relançable à la main sur un
+# tag existant (onglet Actions, « Run workflow ») : l'image et les fichiers sont remplacés.
+#
+# Le tag n'est jamais interpolé dans un script : il passe par l'environnement et il est
+# validé (vX.Y.Z) avant tout usage.
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag existant à publier (vX.Y.Z)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Tag, version and release notes
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      version: ${{ steps.tag.outputs.version }}
+    steps:
+      - name: Validate the tag
+        id: tag
+        env:
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          if [[ ! "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            echo "::error::invalid tag (expected vX.Y.Z)"
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout the tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ steps.tag.outputs.tag }}
+          persist-credentials: false
+
+      # Refuse un tag poussé avant le passage de version de pyproject.toml, ou sans section
+      # dans le CHANGELOG.
+      - name: Check pyproject.toml and CHANGELOG.md
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: python3 scripts/release_notes.py "$VERSION" > /dev/null
+
+  image:
+    name: Image on GHCR
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout the tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ needs.check.outputs.tag }}
+          persist-credentials: false
+
+      # `make image` : mêmes arguments de build que le déploiement kind (jar OpenLineage
+      # épinglé dans le Makefile).
+      - name: Build the image
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          make image IMAGE_REPOSITORY="$image" IMAGE_TAG="$VERSION"
+
+      - name: Push the image
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+          REGISTRY_TOKEN: ${{ github.token }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$image:$VERSION"
+          docker logout ghcr.io
+
+  github-release:
+    name: GitHub release
+    needs: [check, image]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout the tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ needs.check.outputs.tag }}
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: "3.12"
+
+      - name: Build the wheel and the sdist
+        run: uv build --out-dir dist
+
+      - name: Write the release notes
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: python3 scripts/release_notes.py "$VERSION" --image "ghcr.io/${GITHUB_REPOSITORY,,}" > "$RUNNER_TEMP/notes.md"
+
+      # Une release déjà publiée (relance manuelle) garde ses notes ; ses fichiers sont remplacés.
+      - name: Create or update the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check.outputs.tag }}
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
+          fi

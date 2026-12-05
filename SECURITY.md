@@ -1,21 +1,27 @@
-# Security Policy
+# Politique de sécurité
 
-## Supported Versions
+## Versions maintenues
 
-Use this section to tell people about which versions of your project are
-currently being supported with security updates.
+Seule la dernière version publiée reçoit des correctifs de sécurité.
 
-| Version | Supported          |
-| ------- | ------------------ |
-| 5.1.x   | :white_check_mark: |
-| 5.0.x   | :x:                |
-| 4.0.x   | :white_check_mark: |
-| < 4.0   | :x:                |
+| Version | Maintenue |
+| ------- | --------- |
+| 1.0.x   | oui       |
+| < 1.0   | non       |
 
-## Reporting a Vulnerability
+## Signaler une vulnérabilité
 
-Use this section to tell people how to report a vulnerability.
+**N'ouvrez pas d'issue publique.** Signalez la vulnérabilité en privé depuis l'onglet
+[*Security*](https://github.com/ledilypaul/airflow_project_one/security/advisories/new) du dépôt
+(*Report a vulnerability*).
 
-Tell them where to go, how often they can expect to get an update on a
-reported vulnerability, what to expect if the vulnerability is accepted or
-declined, etc.
+Indiquez la version ou le commit concerné, les étapes pour reproduire et l'impact que vous voyez.
+Un accusé de réception est envoyé sous 7 jours. Si la vulnérabilité est confirmée, un correctif et
+un avis de sécurité sont publiés, avec votre nom si vous le souhaitez. Si elle ne l'est pas, la
+réponse explique pourquoi.
+
+## Périmètre
+
+Le projet est un outil de développement : le `docker-compose.yaml` et le déploiement Kubernetes
+(kind, un nœud) ne sont pas durcis pour la production. Les limites connues sont décrites dans la
+documentation, pages *CI et chaîne d'approvisionnement* et *Kubernetes*.

@@ -3,6 +3,8 @@ name = "airflow-project-one"
 version = "1.0.0"
 description = "Pipeline d'ingestion de fichiers orchestré par Airflow 3 et exécuté par Polars ou Spark"
 readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 authors = [{ name = "ledilypaul", email = "paul.ledily@hotmail.fr" }]
 requires-python = ">=3.12,<3.14"
 
