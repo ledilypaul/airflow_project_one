@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.12, <3.14"
 resolution-markers = [
     "python_full_version >= '3.13' and sys_platform == 'win32'",
@@ -153,6 +153,7 @@ wheels = [
 name = "airflow-project-one"
 version = "1.0.0"
 source = { editable = "." }
+default-groups = ["airflow", "dev", "spark"]
 dependencies = [
     { name = "fastexcel" },
     { name = "openpyxl" },
@@ -384,7 +385,7 @@ wheels = [
 
 [[package]]
 name = "apache-airflow-providers-apache-spark"
-version = "6.3.4"
+version = "6.3.5"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "apache-airflow" },
@@ -394,14 +395,14 @@ dependencies = [
     { name = "requests" },
     { name = "tenacity" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/63/94/4c92977e234a9afd05456d116b8dae9add5a525b5d93792190582cc0d45e/apache_airflow_providers_apache_spark-6.3.4.tar.gz", hash = "sha256:c7154d3b1c5c27367d8ac2891cc04ef97bdcaaaac4c1bee4d705c0b7d616ca88", size = 166116, upload-time = "2026-10-24T18:48:39.157Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/de/c8/bc725f1f2da921be8e7461565d3329894491feb4959ba83c67f6fcc1cd8e/apache_airflow_providers_apache_spark-6.3.5.tar.gz", hash = "sha256:3d5b7eec8b23be698bc7952ef0c30cffdd2f75f874e370e2ac774ce501d0c43e", size = 166378, upload-time = "2026-11-23T19:16:42.651Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/78/e8/d56e68e1dcbd421cc99954b09398844569c39d5b3c67a763e5e94aff0585/apache_airflow_providers_apache_spark-6.3.4-py3-none-any.whl", hash = "sha256:ee20e90549844c0c734c36420c426ed9ee7c259df60625b34435123727c99175", size = 63246, upload-time = "2026-10-24T18:48:08.557Z" },
+    { url = "https://files.pythonhosted.org/packages/68/d1/e098e5f8039ae9f2dfd85ecb172f9617bd1c6419ca904d4750ad664ae383/apache_airflow_providers_apache_spark-6.3.5-py3-none-any.whl", hash = "sha256:5bb0aefeb56274be6a26a6d11fa99bed1effded0437e4fb3e751e6e7ab1390f9", size = 63280, upload-time = "2026-11-23T19:16:14.304Z" },
 ]
 
 [[package]]
 name = "apache-airflow-providers-cncf-kubernetes"
-version = "11.0.0"
+version = "11.1.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aiofiles" },
@@ -413,9 +414,9 @@ dependencies = [
     { name = "kubernetes-asyncio" },
     { name = "urllib3" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/93/9f/7049d335cf80fff83fa021aae5a48e45ed29ddb782868ff743b075f621f8/apache_airflow_providers_cncf_kubernetes-11.0.0.tar.gz", hash = "sha256:bde2ce27a3b796e1ad74330c9079fbc8992295575b39d50f058aebf2eb6cbf18", size = 554386, upload-time = "2026-11-09T18:25:36.731Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/5f/18/ffb065dda682dca36ff8a2775826f229664347a9ca8e1924aac95de3e130/apache_airflow_providers_cncf_kubernetes-11.1.0.tar.gz", hash = "sha256:104e7074d801f5e94984c2a54be167541148088a19543ca6d15504439d9b70e2", size = 570452, upload-time = "2026-11-23T19:16:44.511Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/cf/55/5316041cfe2649a101288910d82f37d554a3a1dad398accdaa0d2458e017/apache_airflow_providers_cncf_kubernetes-11.0.0-py3-none-any.whl", hash = "sha256:dd127fadfc0c66008a2ae0412ab1900a51a1440564abe347073b5c7e629e2f09", size = 202392, upload-time = "2026-11-09T18:24:58.869Z" },
+    { url = "https://files.pythonhosted.org/packages/dc/b1/c1e5ce0a5c148eb0340420a9eaac1a0f3d5308a85398195bff4ba1a8418e/apache_airflow_providers_cncf_kubernetes-11.1.0-py3-none-any.whl", hash = "sha256:80eb65a5717e4f5c1257dbf09205b0f95ea3e5eed09dee37fb9c253a2a293e65", size = 210003, upload-time = "2026-11-23T19:16:16.564Z" },
 ]
 
 [[package]]
@@ -462,7 +463,7 @@ wheels = [
 
 [[package]]
 name = "apache-airflow-providers-openlineage"
-version = "2.21.0"
+version = "2.21.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "apache-airflow" },
@@ -472,9 +473,9 @@ dependencies = [
     { name = "openlineage-integration-common" },
     { name = "openlineage-python" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ef/0a/88fabacbcd2199d554656c50b1071acaf53f571d2e1267479b415702518f/apache_airflow_providers_openlineage-2.21.0.tar.gz", hash = "sha256:915a017dcd607b8c25a44e228360da9d69eb9930ea68c82432386c425bb69770", size = 374742, upload-time = "2026-11-01T18:27:19.543Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/a5/cb/0bfd8572ff4cdd4b42a6758142c59a249ff8759930713758a1e4f4a130db/apache_airflow_providers_openlineage-2.21.1.tar.gz", hash = "sha256:03837cea2832ccec28c5b1b58a95be648e0a2434aa54f9891b4ab4b3b9bab156", size = 399035, upload-time = "2026-11-23T19:16:59.861Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/3b/5a/9a7c66bb55b999796ee544573b5df53125942619c13402b40f5d1ed2f540/apache_airflow_providers_openlineage-2.21.0-py3-none-any.whl", hash = "sha256:accc0cad751502247b8de657545bd59736ab0dcf4919f9ac4e231e9357b668d5", size = 132278, upload-time = "2026-11-01T18:27:17.139Z" },
+    { url = "https://files.pythonhosted.org/packages/1f/f1/28b0c17ac78538d731cc259f13ee167ca5c71b6c949a1b56f5330302d333/apache_airflow_providers_openlineage-2.21.1-py3-none-any.whl", hash = "sha256:568e2e440e524f1f3c543a053118f18d36b844e2377575b3b887c33e96e1a9e2", size = 132281, upload-time = "2026-11-23T19:16:33.436Z" },
 ]
 
 [[package]]
@@ -510,15 +511,15 @@ wheels = [
 
 [[package]]
 name = "apache-airflow-providers-standard"
-version = "1.21.0"
+version = "1.22.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "apache-airflow" },
     { name = "apache-airflow-providers-common-compat" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/9c/91/57969ad2cb8b012051893c34942e00cd4670768a51f61216f52c52c021cb/apache_airflow_providers_standard-1.21.0.tar.gz", hash = "sha256:4345d66cc4b02fdf984218d318f40361ed12116bb13575169c444c64bd04ea4b", size = 230159, upload-time = "2026-10-24T18:48:59.009Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/45/83/4e0b1679994f5e2510c25856d523e026435a85c9fea8c161ac737f4dd831/apache_airflow_providers_standard-1.22.0.tar.gz", hash = "sha256:d88c232fa32b26b29ef4a81ba7e6502ac6b60eb0e929f6511a641f6df31a6453", size = 261623, upload-time = "2026-11-23T19:17:02.172Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/b5/08/aa14314b6783496dc10c5c361b4424cad10650f311acfcc99cc7570eee04/apache_airflow_providers_standard-1.21.0-py3-none-any.whl", hash = "sha256:12969f10b7735f46dfa1d4f48675ca19dce46bbaa3a68d42c0fdb94eca4cff25", size = 164498, upload-time = "2026-10-24T18:48:33.497Z" },
+    { url = "https://files.pythonhosted.org/packages/6b/24/84ed25a1c72e5d976954c733aa4047ebbf625b10eed3a48c9ef6622693f4/apache_airflow_providers_standard-1.22.0-py3-none-any.whl", hash = "sha256:22ec1f5b3233703b982d97f112ede9595b51239f4adcadba0379b9ef070fa87e", size = 177978, upload-time = "2026-11-23T19:16:36.386Z" },
 ]
 
 [[package]]
@@ -1378,8 +1379,8 @@ name = "httpcore2"
 version = "2.16.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "h11", marker = "sys_platform != 'emscripten'" },
-    { name = "truststore", marker = "sys_platform != 'emscripten'" },
+    { name = "h11" },
+    { name = "truststore" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/c0/61/afa9d6b7452f9eca73f73d45324eb0bb52f098fd5e6049bf6b8263be9b4e/httpcore2-2.16.0.tar.gz", hash = "sha256:c72cd0413563b17e1cd8354677dff887466f8ec2551679759e93126534428643", size = 69886, upload-time = "2026-10-21T07:09:45.31Z" }
 wheels = [
@@ -3088,23 +3089,23 @@ resolution-markers = [
     "python_full_version < '3.13' and sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]
 dependencies = [
-    { name = "alabaster", marker = "python_full_version < '3.13'" },
-    { name = "babel", marker = "python_full_version < '3.13'" },
-    { name = "colorama", marker = "python_full_version < '3.13' and sys_platform == 'win32'" },
-    { name = "docutils", version = "0.22.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13'" },
-    { name = "imagesize", marker = "python_full_version < '3.13'" },
-    { name = "jinja2", marker = "python_full_version < '3.13'" },
-    { name = "packaging", marker = "python_full_version < '3.13'" },
-    { name = "pygments", marker = "python_full_version < '3.13'" },
-    { name = "requests", marker = "python_full_version < '3.13'" },
-    { name = "roman-numerals", marker = "python_full_version < '3.13'" },
-    { name = "snowballstemmer", marker = "python_full_version < '3.13'" },
-    { name = "sphinxcontrib-applehelp", marker = "python_full_version < '3.13'" },
-    { name = "sphinxcontrib-devhelp", marker = "python_full_version < '3.13'" },
-    { name = "sphinxcontrib-htmlhelp", marker = "python_full_version < '3.13'" },
-    { name = "sphinxcontrib-jsmath", marker = "python_full_version < '3.13'" },
-    { name = "sphinxcontrib-qthelp", marker = "python_full_version < '3.13'" },
-    { name = "sphinxcontrib-serializinghtml", marker = "python_full_version < '3.13'" },
+    { name = "alabaster" },
+    { name = "babel" },
+    { name = "colorama", marker = "sys_platform == 'win32'" },
+    { name = "docutils", version = "0.22.4", source = { registry = "https://pypi.org/simple" } },
+    { name = "imagesize" },
+    { name = "jinja2" },
+    { name = "packaging" },
+    { name = "pygments" },
+    { name = "requests" },
+    { name = "roman-numerals" },
+    { name = "snowballstemmer" },
+    { name = "sphinxcontrib-applehelp" },
+    { name = "sphinxcontrib-devhelp" },
+    { name = "sphinxcontrib-htmlhelp" },
+    { name = "sphinxcontrib-jsmath" },
+    { name = "sphinxcontrib-qthelp" },
+    { name = "sphinxcontrib-serializinghtml" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/fc/73/567727fc8c8d85bc3adc88a246e12937cfda8d565cf1d80e85bceaa61fe5/sphinx-9.1.1.tar.gz", hash = "sha256:48b627f02908f22c601b3ba9c7b17265b4f315dd05c8bc64cd4da41183f44fbc", size = 8725638, upload-time = "2026-10-20T00:41:13.96Z" }
 wheels = [
@@ -3121,23 +3122,23 @@ resolution-markers = [
     "python_full_version >= '3.13' and sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]
 dependencies = [
-    { name = "alabaster", marker = "python_full_version >= '3.13'" },
-    { name = "babel", marker = "python_full_version >= '3.13'" },
-    { name = "colorama", marker = "python_full_version >= '3.13' and sys_platform == 'win32'" },
-    { name = "docutils", version = "0.23", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13'" },
-    { name = "imagesize", marker = "python_full_version >= '3.13'" },
-    { name = "jinja2", marker = "python_full_version >= '3.13'" },
-    { name = "packaging", marker = "python_full_version >= '3.13'" },
-    { name = "pygments", marker = "python_full_version >= '3.13'" },
-    { name = "requests", marker = "python_full_version >= '3.13'" },
-    { name = "roman-numerals", marker = "python_full_version >= '3.13'" },
-    { name = "snowballstemmer", marker = "python_full_version >= '3.13'" },
-    { name = "sphinxcontrib-applehelp", marker = "python_full_version >= '3.13'" },
-    { name = "sphinxcontrib-devhelp", marker = "python_full_version >= '3.13'" },
-    { name = "sphinxcontrib-htmlhelp", marker = "python_full_version >= '3.13'" },
-    { name = "sphinxcontrib-jsmath", marker = "python_full_version >= '3.13'" },
-    { name = "sphinxcontrib-qthelp", marker = "python_full_version >= '3.13'" },
-    { name = "sphinxcontrib-serializinghtml", marker = "python_full_version >= '3.13'" },
+    { name = "alabaster" },
+    { name = "babel" },
+    { name = "colorama", marker = "sys_platform == 'win32'" },
+    { name = "docutils", version = "0.23", source = { registry = "https://pypi.org/simple" } },
+    { name = "imagesize" },
+    { name = "jinja2" },
+    { name = "packaging" },
+    { name = "pygments" },
+    { name = "requests" },
+    { name = "roman-numerals" },
+    { name = "snowballstemmer" },
+    { name = "sphinxcontrib-applehelp" },
+    { name = "sphinxcontrib-devhelp" },
+    { name = "sphinxcontrib-htmlhelp" },
+    { name = "sphinxcontrib-jsmath" },
+    { name = "sphinxcontrib-qthelp" },
+    { name = "sphinxcontrib-serializinghtml" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/64/d4/413466f0be8b1cb0e3e43893a148b96d7462d0923d82b4166b21afc5f30c/sphinx-9.2.0.tar.gz", hash = "sha256:90470459f3cab15d9dfed146c71cf77694b0445df17b2e0e69059cb9f7fc9ee4", size = 8782438, upload-time = "2026-10-21T00:05:15.019Z" }
 wheels = [
