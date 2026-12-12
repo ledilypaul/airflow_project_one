@@ -1,7 +1,24 @@
 """Nom OpenLineage d'une table du lake, tel que le listener Spark le donne
 (P2-5), partagé par `transform_dag` et la tâche Polars (P5-8)."""
 
+from typing import Any
 from urllib.parse import urlsplit
+
+
+def output_targets(config: Any) -> list[str]:
+    """Les tables du lake que le job écrit pour un fichier de cette source
+    (`SourceConfig`), relatives à `LAKE_ROOT` : raw, puis staging, résultats des
+    contrôles et lignes écartées (P5-13) quand la source les a. Une seule liste pour
+    les deux moteurs : le listener du job Spark nomme ces tables par leur chemin,
+    la tâche Polars les déclare avec `spark_dataset` (même nom : `file` + le chemin)."""
+    targets = [
+        config.raw_target,
+        config.staging_target,
+        config.quality_target,
+        config.quarantine_target,
+    ]
+    return [target for target in targets if target is not None]
+
 
 _OBJECT_STORES = (("s3", "s3"), ("gs", "gs"), ("abfs", "abfss"), ("wasb", "wasbs"))
 

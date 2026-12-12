@@ -58,6 +58,7 @@ from pipeline.config import SourceConfig, SourceRegistry, default_config_root, d
 from pipeline.config.engine import default_engine
 from pipeline.config.models import UNMATCHED_SOURCE
 from utils.failure_alert import log_dag_run_failure, log_task_failure
+from utils.lake_lineage import output_targets
 from utils.polars_task import POLARS_POOL, POLARS_TASK_ID, run_polars_job
 from utils.read_files_operator import (
     JOB_PATH,
@@ -319,18 +320,13 @@ def build_source_dag(
             log.info("Found %d file(s) for source %r in %s", len(files), name, directories)
             return files
 
-        targets = [config.raw_target, config.staging_target]
-        if config.quality is not None:
-            targets.append(config.quality_target)
-        if config.quarantine is not None:
-            targets.append(config.quarantine_target)
         _add_read_tasks(
             list_files(),
             name,
             config.staging_asset_name,
             spark_settings,
             engine=config.engine,
-            targets=[t for t in targets if t is not None],
+            targets=output_targets(config),
             executor_config=polars_executor_config(config),
         )
     # Airflow checks the schedule (`99 99 * * *`) here, not when the DAG is created:
