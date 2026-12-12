@@ -22,6 +22,8 @@ config_root, rows, out = sys.argv[1], json.loads(sys.argv[2]), sys.argv[3]
 statuses = []
 ingest.list_file_from_db = lambda run_id, source_name=None: rows
 ingest.update_file_status = lambda i, s, error_message=None: statuses.append([i, s, error_message])
+ingest.load_reference_schema = lambda *a, **k: None  # P5-9: no file_list
+ingest.save_observed_schema = lambda *a, **k: None
 ingest.start_parent_watchdog = lambda: None
 polars_job.CONFIG_ROOT = __import__("pathlib").Path(config_root)
 try:

@@ -6,6 +6,8 @@ from typing import Any, Protocol
 from pipeline.config import SourceConfig, SourceRegistry
 from pipeline.config.quality import QualityCheck
 from pipeline.quality.results import CheckResult
+from pipeline.schema.drift import ReadPlan
+from pipeline.schema.model import Schema
 
 # Les données d'un fichier, dans le type propre au moteur.
 Frame = Any
@@ -19,7 +21,13 @@ class Engine(Protocol):
 
     def get_config(self, path: str) -> SourceConfig: ...
 
-    def read(self, path: str, config: SourceConfig) -> Frame: ...
+    def observe_schema(self, path: str, config: SourceConfig) -> Schema | None:
+        """Le schéma du fichier avant sa lecture (P5-9, `pipeline/schema/observe.py`,
+        commun aux moteurs) ; None s'il n'y a rien à observer. Lève
+        `NotObservable` pour un chemin non local."""
+
+    def read(self, path: str, config: SourceConfig, plan: ReadPlan | None = None) -> Frame:
+        """`plan` : lecture par nom d'un fichier dont la dérive est acceptée (P5-9)."""
 
     def persist(self, frame: Frame) -> Frame:
         """Garde les données lues plusieurs fois ; `unpersist` les libère."""

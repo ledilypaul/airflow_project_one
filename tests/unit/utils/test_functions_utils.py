@@ -442,3 +442,46 @@ def test_p5_3_insert_is_idempotent_per_path_run_and_source(tmp_path):
     with engine.connect() as conn:
         rows = conn.execute(text("SELECT source_name FROM file_list ORDER BY id")).scalars().all()
     assert rows == ["orders", "other", ""]
+
+
+def test_p5_9_reference_schema_is_read_with_bound_parameters():
+    from utils.functions_utils import load_reference_schema
+
+    mock_engine, mock_conn = _make_engine_mock()
+    mock_conn.execute.return_value.first.return_value = ({"columns": []},)
+    with patch("utils.functions_utils.db_connection", return_value=mock_engine):
+        found = load_reference_schema("orders", exclude_id=7, file_path="/data/a.csv")
+        mock_conn.execute.return_value.first.return_value = None
+        assert load_reference_schema("orders", exclude_id=7) is None
+
+    assert found == {"columns": []}
+    query, params = mock_conn.execute.call_args_list[0].args
+    assert "status = 'processed'" in str(query) and "ORDER BY id DESC LIMIT 1" in str(query)
+    assert params == {"source_name": "orders", "id": 7, "file_path": "/data/a.csv"}
+    assert mock_conn.execute.call_args_list[1].args[1]["file_path"] is None
+
+
+def test_p5_9_observed_schema_is_saved_as_json_text():
+    import json
+
+    from utils.functions_utils import save_observed_schema
+
+    mock_engine, mock_conn = _make_engine_mock()
+    with patch("utils.functions_utils.db_connection", return_value=mock_engine):
+        save_observed_schema(3, {"columns": [{"name": "é", "type": "int"}]})
+    query, params = mock_conn.execute.call_args.args
+    assert "observed_schema = CAST(:schema AS JSONB)" in str(query)
+    assert params["id"] == 3
+    assert json.loads(params["schema"]) == {"columns": [{"name": "é", "type": "int"}]}
+
+
+def test_p5_9_database_errors_propagate():
+    from utils.functions_utils import load_reference_schema, save_observed_schema
+
+    mock_engine, mock_conn = _make_engine_mock()
+    mock_conn.execute.side_effect = SQLAlchemyError("down")
+    with patch("utils.functions_utils.db_connection", return_value=mock_engine):
+        with pytest.raises(SQLAlchemyError):
+            load_reference_schema("orders", exclude_id=1)
+        with pytest.raises(SQLAlchemyError):
+            save_observed_schema(1, {})

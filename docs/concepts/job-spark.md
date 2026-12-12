@@ -42,9 +42,11 @@ entreraient en collision.
 | 4 | `EXIT_PARENT_GONE` | le processus parent a disparu (voir plus bas) ; aucun statut écrit | oui |
 | 5 | `EXIT_INVALID_CONFIG` | config de lecture invalide, source sans `storage`, tables du lake imbriquées, `LAKE_ROOT` relatif, ou expression régulière de qualité refusée par Java | non |
 | 6 | `EXIT_QUALITY_FAILED` | des fichiers `failed` **uniquement** à cause de contrôles qualité bloquants qui ont trouvé des lignes en échec, résultats enregistrés | non |
+| 7 | `EXIT_SCHEMA_DRIFT` | au moins un fichier `failed` sur une dérive de schéma bloquante ([](../configuration/derive-de-schema.md)), les autres échecs étant des contrôles qualité bloquants ; le fichier n'est ni lu ni écrit | non |
 
-À la fin d'un run, la priorité est : **0** si rien n'a échoué, sinon **6** si chaque échec est de ce
-type qualité, sinon **1**. Les codes 2, 3, 5 et 6 sont *déterministes* : un retry échouerait pareil,
+À la fin d'un run, la priorité est : **0** si rien n'a échoué ; si tous les échecs sont
+déterministes (qualité ou dérive), **7** dès qu'un fichier a échoué sur une dérive, sinon **6** ;
+sinon **1**. Les codes 2, 3, 5, 6 et 7 sont *déterministes* : un retry échouerait pareil,
 donc les DAGs `ingest__<source>` ne les rejouent pas ([](dags.md)).
 
 Avec le code 5, chaque ligne du listing est marquée `failed` (`invalid reading config: ...` ou

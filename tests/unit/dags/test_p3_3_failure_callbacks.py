@@ -155,7 +155,7 @@ def _operator(hook):
     return operator
 
 
-@pytest.mark.parametrize("code", [1, 2, 3, 4, 5, 6])
+@pytest.mark.parametrize("code", [1, 2, 3, 4, 5, 6, 7])
 def test_p3_3_spark_operator_records_the_exit_code(code):
     from utils.read_files_operator import NO_RETRY_EXIT_CODES
 

@@ -4,13 +4,18 @@
 from collections.abc import Sequence
 
 from pyspark.sql import DataFrame, SparkSession
+from pyspark.sql import functions as F
 
 from pipeline.config import SourceConfig, SourceRegistry
 from pipeline.config.quality import QualityCheck
+from pipeline.engine.spark.types import get_spark_type
 from pipeline.file_reader.base_reader import BaseFileReader
 from pipeline.processor.base_processor import BaseProcessor
 from pipeline.quality.checks import java_regex_problems, results_dataframe, run_quality_checks
 from pipeline.quality.results import CheckResult
+from pipeline.schema.drift import ReadPlan
+from pipeline.schema.model import Schema
+from pipeline.schema.observe import observe_file
 from storage.parquet_lake_writer import ParquetLakeWriter
 
 
@@ -34,8 +39,22 @@ class SparkEngine:
     def get_config(self, path: str) -> SourceConfig:
         return self.reader.get_config(path)
 
-    def read(self, path: str, config: SourceConfig) -> DataFrame:
-        return self.reader.read_file(path, config=config)
+    def observe_schema(self, path: str, config: SourceConfig) -> Schema | None:
+        return observe_file(path, config)
+
+    def read(self, path: str, config: SourceConfig, plan: ReadPlan | None = None) -> DataFrame:
+        if plan is None:
+            return self.reader.read_file(path, config=config)
+        missing = dict(plan.missing)
+        frame = self.reader.read_file(path, config=plan.config_for_read(config))
+        return frame.select(
+            *(
+                F.lit(None).cast(get_spark_type(missing[name])).alias(name)
+                if name in missing
+                else F.col("`" + name.replace("`", "``") + "`")
+                for name in plan.select
+            )
+        )
 
     def persist(self, frame: DataFrame) -> DataFrame:
         return frame.persist()

@@ -1,3 +1,4 @@
+import json
 import logging
 from datetime import date
 
@@ -88,7 +89,7 @@ def list_file_from_db(run_id: str, source_name: str | None = None):
             query = text("""
                 SELECT
                     id, file_name, file_path, last_modified,
-                    status, dag_run_id, created_at, ingested_at
+                    status, dag_run_id, created_at, ingested_at, source_name
                 FROM file_list
                 WHERE dag_run_id = :run_id
                   AND (CAST(:source_name AS TEXT) IS NULL OR source_name = :source_name)
@@ -122,6 +123,46 @@ def update_file_status(file_id: int, status: str, error_message: str | None = No
             log.info("Updated file_list id=%s to status=%s", file_id, status)
     except SQLAlchemyError as e:
         log.error("Error updating file_list id=%s: %s", file_id, e)
+        raise
+
+
+def load_reference_schema(
+    source_name: str, *, exclude_id: int, file_path: str | None = None
+) -> dict | None:
+    """Observed schema (`file_list.observed_schema`) of the last `processed` row
+    of `source_name` other than `exclude_id`, or None (P5-9). `file_path`: only
+    the rows of that file (a default config reads unrelated files under one
+    `source_name`). Bound parameters only."""
+    query = text("""
+        SELECT observed_schema FROM file_list
+        WHERE source_name = :source_name AND status = 'processed'
+          AND observed_schema IS NOT NULL AND id <> :id
+          AND (CAST(:file_path AS TEXT) IS NULL OR file_path = :file_path)
+        ORDER BY id DESC LIMIT 1
+    """)
+    try:
+        with db_connection().begin() as conn:
+            row = conn.execute(
+                query, {"source_name": source_name, "id": exclude_id, "file_path": file_path}
+            ).first()
+    except SQLAlchemyError as e:
+        log.error("Error reading the reference schema of %s: %s", source_name, e)
+        raise
+    return None if row is None else row[0]
+
+
+def save_observed_schema(file_id: int, schema: dict) -> None:
+    """Record the schema a file was written with (P5-9, `file_list.observed_schema`)."""
+    try:
+        with db_connection().begin() as conn:
+            conn.execute(
+                text(
+                    "UPDATE file_list SET observed_schema = CAST(:schema AS JSONB) WHERE id = :id"
+                ),
+                {"id": file_id, "schema": json.dumps(schema)},
+            )
+    except SQLAlchemyError as e:
+        log.error("Error saving the observed schema of file_list id=%s: %s", file_id, e)
         raise
 
 

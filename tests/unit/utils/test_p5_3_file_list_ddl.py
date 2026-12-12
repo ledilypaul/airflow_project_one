@@ -49,3 +49,8 @@ def test_p5_3_fresh_tables_have_the_column_too():
 def test_p5_3_the_unique_key_includes_the_source():
     index = next(s for s in _statements() if "idx_file_path_source" in s and "CREATE" in s)
     assert "(file_path, dag_run_id, source_name)" in index
+
+
+def test_p5_9_observed_schema_column_is_added_idempotently():
+    column = [s for s in _statements() if "observed_schema" in s]
+    assert column == ["ALTER TABLE file_list ADD COLUMN IF NOT EXISTS observed_schema JSONB"]

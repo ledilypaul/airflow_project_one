@@ -103,3 +103,16 @@ def test_docs_quality_example_is_valid():
         }
     )
     assert len(config.quality.checks) == 5
+
+
+def test_docs_schema_drift_example_is_valid():
+    from pipeline.config.models import SchemaDriftSection, SourceConfig
+
+    config = SourceConfig.model_validate(_yaml_blocks("configuration/derive-de-schema.md")[0])
+    # The page shows the defaults: written out, they equal the section's defaults.
+    assert config.schema_drift == SchemaDriftSection()
+    assert config.reader.columns_type == {
+        "order_id": "long",
+        "country": "string",
+        "amount": "double",
+    }

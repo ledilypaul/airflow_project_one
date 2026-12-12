@@ -68,6 +68,8 @@ DRIVER = textwrap.dedent(
 
     ingest.list_file_from_db = lambda wanted, source_name=None: rows if wanted == run_id else []
     ingest.update_file_status = update_file_status
+    ingest.load_reference_schema = lambda *a, **k: None  # P5-9: no file_list
+    ingest.save_observed_schema = lambda *a, **k: None
     job.main(run_id=run_id)
     """
 )

@@ -643,6 +643,32 @@ def test_p2_6_ingest_dag_e2e_quality_exit_6_is_not_retried(
     assert states["state"] == "failed", logs
 
 
+def test_p5_9_ingest_dag_e2e_schema_drift_exit_7_is_not_retried(
+    airflow_env, fake_spark_submit, tmp_path
+):
+    """Exit 7 (a file failed on a blocking schema drift): one attempt although
+    `retries=1` is kept, the run is failed, and the file that was processed
+    still reaches `lake_staging__orders`."""
+    _, calls_file = fake_spark_submit
+
+    states, logs = _run_dag_test(
+        airflow_env,
+        fake_spark_submit,
+        tmp_path,
+        "manual__p5_9_exit_7",
+        exit_code=7,
+        statuses=["processed", "failed"],
+        keep_spark_retries=True,
+    )
+
+    assert len(_calls(calls_file)) == 1
+    assert states["spark_ti"] == [-1, "spark", "failed"], logs
+    assert states["spark_tries"] == 1, logs
+    assert states["states"]["publish_lake_staging"] == "success", logs
+    assert states["states"]["fail_if_spark_failed"] == "failed", logs
+    assert states["state"] == "failed", logs
+
+
 def test_p2_6_ingest_dag_e2e_exit_1_is_still_retried(airflow_env, fake_spark_submit, tmp_path):
     """Exit 1 (a file failed for another reason): the retry still happens,
     same setup as the test above."""
@@ -689,8 +715,8 @@ def _failure_lines(tmp_path):
 
 @pytest.mark.parametrize(
     ("exit_code", "attempts", "meaning"),
-    [(6, 1, "quality"), (1, 2, "at least one file failed")],
-    ids=["exit-6-no-retry", "exit-1-after-retry"],
+    [(6, 1, "quality"), (7, 1, "schema drift"), (1, 2, "at least one file failed")],
+    ids=["exit-6-no-retry", "exit-7-no-retry", "exit-1-after-retry"],
 )
 def test_p3_3_ingest_dag_e2e_failure_line_names_the_spark_exit_code(
     airflow_env, fake_spark_submit, tmp_path, exit_code, attempts, meaning
@@ -722,9 +748,9 @@ def test_p3_3_ingest_dag_e2e_failure_line_names_the_spark_exit_code(
     assert meaning in record["spark_exit_code_meaning"]
     # C-2: the exception's type only, never its text (the task log has it,
     # masked by Airflow).
-    # exit 6 is never retried (AirflowFailException), exit 1 is (AirflowException).
+    # exits 6 and 7 are never retried (AirflowFailException), exit 1 is (AirflowException).
     assert record["exception_type"] == (
-        "AirflowFailException" if exit_code == 6 else "AirflowException"
+        "AirflowFailException" if exit_code in (6, 7) else "AirflowException"
     )
     assert "exception" not in record, record
     # C-7: the run reports once as well, with the reason the scheduler gives;

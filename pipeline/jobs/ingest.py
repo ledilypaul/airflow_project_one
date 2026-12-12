@@ -1,6 +1,6 @@
 """Engine-independent orchestration of the ingestion job (P5-6): reads
 `file_list`, resolves the configs, drives an `Engine`, writes the statuses and
-computes the exit code. The contract (zones, statuses, exit codes 0 to 6) is
+computes the exit code. The contract (zones, statuses, exit codes 0 to 7) is
 described in `pipeline/jobs/read_files_job.py`, the Spark entry point.
 
 Imports neither an engine nor Airflow.
@@ -12,7 +12,7 @@ import os
 import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import NoReturn
 
@@ -21,12 +21,22 @@ from pipeline.engine.base import Engine, Frame
 from pipeline.quality.results import (
     ERROR,
     WARN,
+    CheckResult,
     QualityChecksError,
     QualityChecksFailed,
     blocking_failures,
     failure_summary,
     short_error,
 )
+from pipeline.schema.drift import (
+    ReadPlan,
+    SchemaDriftFailed,
+    compare,
+    drift_results,
+    expected_from_columns_type,
+    unjudged_types,
+)
+from pipeline.schema.model import Schema
 from storage.lake_root import LakeRootError, resolve_lake_root
 from utils.exit_codes import (
     EXIT_FILES_FAILED,
@@ -35,8 +45,14 @@ from utils.exit_codes import (
     EXIT_NO_ROWS,
     EXIT_PARENT_GONE,
     EXIT_QUALITY_FAILED,
+    EXIT_SCHEMA_DRIFT,
 )
-from utils.functions_utils import list_file_from_db, update_file_status
+from utils.functions_utils import (
+    list_file_from_db,
+    load_reference_schema,
+    save_observed_schema,
+    update_file_status,
+)
 
 log = logging.getLogger(__name__)
 
@@ -89,6 +105,7 @@ def write_to_lake(
     run_id: str,
     source_file: str,
     file_id: int,
+    drift: Sequence[CheckResult] = (),
 ) -> dict[str, int]:
     """Write one file read to the raw zone, then to the staging zone if its
     source declares one, with the config's `storage.mode`. Returns the
@@ -115,6 +132,12 @@ def write_to_lake(
     - the engine itself raising (C-1): fail closed, the staging partition of
       this (run, file) is removed before `QualityChecksError` (short
       message) is raised.
+
+    P5-9: `drift` (accepted schema drift, `pipeline/schema/drift.py`) is
+    recorded in `quality/<table>` with the checks' results, one write for
+    both (a second one would replace the first); without a `quality`
+    section they are recorded alone. Without a staging zone they are only
+    logged by the caller.
 
     Caching: the read is persisted (raw, then staging); the cleaned rows too
     when checks run. The read is released as soon as the checks have
@@ -150,17 +173,21 @@ def write_to_lake(
                 # the staging write all read the cleaned rows: cleaned once.
                 staged = engine.persist(staged)
                 persisted.append(staged)
-                results = _run_checks(engine, staged, config, partition, staging_target)
+                results = [*drift, *_run_checks(engine, staged, config, partition, staging_target)]
                 # C-10: the checks' aggregation materialized `staged`; the
                 # read is no longer needed for the staging write.
                 engine.unpersist(data)
                 written["quality"] = _record_results(
                     engine, config, partition, staging_target, results
                 )
+            elif drift:
+                written["quality"] = _record_results(
+                    engine, config, partition, staging_target, list(drift)
+                )
             try:
                 written["staging"] = engine.write_lake(staged, staging_target, **partition)
             except Exception:
-                if config.quality is not None:
+                if config.quality is not None or drift:
                     _forget_results(engine, config, partition)
                 raise
     finally:
@@ -240,7 +267,7 @@ def _record_results(
 
     try:
         recorded = engine.write_results(
-            results, config.quality_target, source_name=config.source.name, **partition
+            results, config.quality_zone_target, source_name=config.source.name, **partition
         )
     except Exception as exc:
         if not failures:
@@ -259,7 +286,7 @@ def _forget_results(engine: Engine, config: SourceConfig, partition: dict) -> No
     staging write error is the one that matters."""
     try:
         engine.delete_partition(
-            config.quality_target,
+            config.quality_zone_target,
             run_id=partition["run_id"],
             source_file=partition["source_file"],
         )
@@ -271,25 +298,116 @@ def _forget_results(engine: Engine, config: SourceConfig, partition: dict) -> No
         )
 
 
-def final_exit_code(*, failed: int, deterministic_quality: int) -> int:
-    """Exit code of a run that processed its files (P2-6).
+def final_exit_code(
+    *, failed: int, deterministic_quality: int, deterministic_drift: int = 0
+) -> int:
+    """Exit code of a run that processed its files (P2-6, P5-9).
 
     `failed`: number of files marked `failed`; `deterministic_quality`: how
     many of them failed only on blocking quality checks with status `fail`
-    (`QualityChecksFailed.deterministic`). 0 when nothing failed,
-    `EXIT_QUALITY_FAILED` when every failure is such a quality failure,
-    `EXIT_FILES_FAILED` otherwise (one failure of another kind is enough).
+    (`QualityChecksFailed.deterministic`); `deterministic_drift`: how many on
+    a blocking schema drift (`SchemaDriftFailed.deterministic`). 0 when
+    nothing failed. When every failure is deterministic: `EXIT_SCHEMA_DRIFT`
+    as soon as one file failed on drift (the config has to change first, D4),
+    else `EXIT_QUALITY_FAILED`. `EXIT_FILES_FAILED` otherwise (one failure of
+    another kind is enough: a retry must stay possible).
     """
-    if failed < 0 or deterministic_quality < 0 or deterministic_quality > failed:
+    deterministic = deterministic_quality + deterministic_drift
+    if min(failed, deterministic_quality, deterministic_drift) < 0 or deterministic > failed:
         raise ValueError(
             f"inconsistent failure counts: failed={failed}, "
-            f"deterministic_quality={deterministic_quality}"
+            f"deterministic_quality={deterministic_quality}, "
+            f"deterministic_drift={deterministic_drift}"
         )
     if failed == 0:
         return 0
-    if deterministic_quality == failed:
-        return EXIT_QUALITY_FAILED
+    if deterministic == failed:
+        return EXIT_SCHEMA_DRIFT if deterministic_drift else EXIT_QUALITY_FAILED
     return EXIT_FILES_FAILED
+
+
+def check_schema_drift(
+    engine: Engine,
+    config: SourceConfig,
+    file,
+    partition: dict,
+    *,
+    default_config: bool,
+) -> tuple[ReadPlan | None, dict | None, list[CheckResult]]:
+    """P5-9: compare the file's schema to the expected one before reading it.
+
+    Returns the read plan (None: read as usual), the schema to record in
+    `file_list.observed_schema` once the file is processed (None: not
+    observed) and the results of the accepted drift. Raises
+    `SchemaDriftFailed` on a blocking drift, after recording its results and
+    removing the (run, file) staging partition: nothing else is written.
+
+    Expected schema: `reader.columns_type`, else the schema of the last
+    `processed` file of the source (of the same file for a default config,
+    which reads unrelated files, and which is read as is: an added column is
+    written); none for the first file. A file that
+    cannot be observed (non-local path, unreadable sample) is read as before,
+    with a warning: the read gives its own error when the file is bad.
+    """
+    path = file["file_path"]
+    try:
+        observed = engine.observe_schema(path, config)
+    except Exception as exc:  # noqa: BLE001 - the read reports a bad file itself
+        log.warning("%s: schema not observed, drift not checked: %s", path, short_error(exc))
+        return None, None, []
+    if observed is None:
+        return None, None, []
+    if config.reader.columns_type:
+        expected = expected_from_columns_type(config.reader.columns_type)
+    else:
+        reference = load_reference_schema(
+            file.get("source_name") or config.source.name,
+            exclude_id=file["id"],
+            file_path=path if default_config else None,
+        )
+        if reference is None:  # the first file of a source is the reference
+            return None, observed.to_json(), []
+        expected = Schema.from_json(reference)
+    typed = bool(config.reader.columns_type)
+    report = compare(
+        expected,
+        observed,
+        config.schema_drift,
+        typed=typed,
+        unjudged=unjudged_types(config),
+        # A default config writes raw only and loses nothing silently: it is read as is.
+        write_added=default_config and not typed,
+    )
+    results = drift_results(report)
+    if report.reported and not report.blocking and config.staging_target is None:
+        log.warning("%s: %s", path, report.message)  # no quality/<table> to hold it
+    if report.blocking:
+        notes: list[str] = []
+        _record_drift_failure(engine, config, partition, results, notes)
+        log.error("%s: %s. Nothing written.", path, report.message)
+        raise SchemaDriftFailed(report, notes=notes)
+    return report.plan, report.written.to_json(), results
+
+
+def _record_drift_failure(
+    engine: Engine, config: SourceConfig, partition: dict, results: list[CheckResult], notes: list
+) -> None:
+    """The (run, file) staging partition of a previous attempt is removed (the
+    file is `failed`, as for a blocking quality check) and the drift is
+    recorded in `quality/<table>`; raw is left alone. Failures go to `notes`."""
+    target = config.quality_zone_target
+    if target is None:
+        return
+    try:
+        engine.delete_partition(
+            config.staging_target, run_id=partition["run_id"], source_file=partition["source_file"]
+        )
+        engine.delete_partition(
+            target, run_id=partition["run_id"], source_file=partition["source_file"]
+        )
+        engine.write_results(results, target, source_name=config.source.name, **partition)
+    except Exception as exc:  # noqa: BLE001 - the drift message stays the file's error
+        notes.append(f"drift not recorded: {short_error(exc)}")
 
 
 def _fail_all(file_list, error_message: str) -> None:
@@ -382,6 +500,9 @@ def run(
         fail_count = 0
         # P2-6: failures a retry cannot change (blocking checks, status fail).
         quality_fail_count = 0
+        # P5-9: failures of a blocking schema drift (also deterministic).
+        drift_fail_count = 0
+        default_configs = {id(item.config) for item in registry.defaults}
         for file in file_list:
             file_id = file["id"]
             file_path = file["file_path"]
@@ -399,7 +520,23 @@ def run(
             try:
                 # C-8: resolved once, used for the read and for the writes.
                 config = engine.get_config(file_path)
-                content = engine.read(file_path, config)
+                plan, observed_schema, drift = check_schema_drift(
+                    engine,
+                    config,
+                    file,
+                    {
+                        "mode": config.storage.mode,
+                        "run_id": run_id,
+                        "source_file": source_file,
+                        "file_id": file_id,
+                    },
+                    default_config=id(config) in default_configs,
+                )
+                content = (
+                    engine.read(file_path, config)
+                    if plan is None
+                    else engine.read(file_path, config, plan)
+                )
                 # C-5: a row left `processed` by a previous attempt must not
                 # stay so while its partitions are being replaced.
                 update_file_status(file_id, "pending", error_message=None)
@@ -410,6 +547,7 @@ def run(
                     run_id=run_id,
                     source_file=source_file,
                     file_id=file_id,
+                    drift=drift,
                 )
                 log.info(
                     "%s (id=%s): %s",
@@ -417,8 +555,16 @@ def run(
                     file_id,
                     ", ".join(f"{zone}={rows} rows" for zone, rows in written.items()),
                 )
+                if observed_schema is not None:
+                    save_observed_schema(file_id, observed_schema)
                 update_file_status(file_id, "processed")
                 success_count += 1
+            except SchemaDriftFailed as e:
+                # Already logged by check_schema_drift, with what was recorded.
+                update_file_status(file_id, "failed", error_message=str(e))
+                fail_count += 1
+                if e.deterministic:
+                    drift_fail_count += 1
             except (QualityChecksFailed, QualityChecksError) as e:
                 # Already logged by write_to_lake, with the staging outcome.
                 update_file_status(file_id, "failed", error_message=str(e))
@@ -433,8 +579,21 @@ def run(
         engine.close()
 
     log.info("%d/%d files processed successfully.", success_count, len(file_list))
-    code = final_exit_code(failed=fail_count, deterministic_quality=quality_fail_count)
-    if code == EXIT_QUALITY_FAILED:
+    code = final_exit_code(
+        failed=fail_count,
+        deterministic_quality=quality_fail_count,
+        deterministic_drift=drift_fail_count,
+    )
+    if code == EXIT_SCHEMA_DRIFT:
+        log.error(
+            "%d file(s) failed, %d of them on a blocking schema drift, the others on blocking "
+            "quality checks: exit code %d (deterministic, not retried by the ingest DAG). "
+            "Fix the config (schema_drift, columns_type) or the file, then Clear the read task.",
+            fail_count,
+            drift_fail_count,
+            code,
+        )
+    elif code == EXIT_QUALITY_FAILED:
         log.error(
             "%d file(s) failed, all on blocking quality checks only: exit code %d "
             "(deterministic, not retried by the ingest DAG). Fix the data or the checks, "
@@ -442,12 +601,12 @@ def run(
             fail_count,
             code,
         )
-    elif code == EXIT_FILES_FAILED and quality_fail_count:
+    elif code == EXIT_FILES_FAILED and quality_fail_count + drift_fail_count:
         log.error(
-            "%d file(s) failed, %d of them on quality checks only: exit code %d "
-            "(retryable, the other failures may be transient).",
+            "%d file(s) failed, %d of them on quality checks or schema drift only: exit code "
+            "%d (retryable, the other failures may be transient).",
             fail_count,
-            quality_fail_count,
+            quality_fail_count + drift_fail_count,
             code,
         )
     sys.exit(code)

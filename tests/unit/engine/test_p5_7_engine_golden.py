@@ -144,7 +144,7 @@ def _final(calls):
 
 def test_p5_7_same_exit_code_and_statuses(outcomes):
     _, (spark_code, spark_calls), (polars_code, polars_calls) = outcomes
-    assert spark_code == polars_code == 1  # strict_shape.csv : en-tête faux
+    assert spark_code == polars_code == 7  # strict_shape.csv : colonnes retirées (P5-9)
     spark, polars = _final(spark_calls), _final(polars_calls)
     assert {i: s for i, (s, _) in spark.items()} == {i: s for i, (s, _) in polars.items()}
     assert sorted(s for s, _ in polars.values()) == [
@@ -192,3 +192,150 @@ def test_p5_7_same_lake(outcomes):
     # strict_bad.csv : contrôle bloquant, raw écrit, staging non écrit.
     assert any("strict_bad" in p for p in polars if p.startswith("raw/"))
     assert not any("strict_bad" in p for p in polars if p.startswith("staging/"))
+
+
+# ---------------------------------------------------------------------------
+# P5-9 : dérive de schéma. Une source par cas (sa politique), les mêmes fichiers
+# lus par les deux moteurs : même statut, même message, mêmes partitions, code 7.
+# ---------------------------------------------------------------------------
+
+DRIFT_HEADER = "id,amount,label\n"
+DRIFT_CASES = {
+    # cas: (politique du YAML, contenu du fichier)
+    "ok": ({}, DRIFT_HEADER + "1,1.5,a\n2,2.5,b\n"),
+    "added_warn": ({}, "id,amount,label,extra\n1,1.5,a,zz\n2,2.5,b,yy\n"),
+    "added_fail": ({"on_added": "fail"}, "id,amount,label,extra\n1,1.5,a,zz\n"),
+    "removed_fail": ({}, "id,amount\n1,1.5\n"),
+    "removed_warn": ({"on_removed": "warn"}, "id,amount\n1,1.5\n2,2.5\n"),
+    "reordered_fail": ({}, "amount,id,label\n1.5,1,a\n"),
+    "reordered_warn": ({"on_reordered": "warn"}, "amount,id,label\n1.5,1,a\n2.5,2,b\n"),
+    "type_fail": ({}, DRIFT_HEADER + "abc,1.5,a\ndef,2.5,b\n"),
+    "type_ok": ({}, DRIFT_HEADER + "1,1.5,a\nabc,2.5,b\n"),  # D5 : une valeur se convertit
+    "rename": ({}, "id,amount,labels\n1,1.5,a\n"),
+    "quality": (
+        {},
+        "id,amount,label,extra\n,1.5,a,zz\n",  # colonne ajoutée acceptée + contrôle bloquant
+    ),
+}
+DRIFT_FAILED = {"added_fail", "removed_fail", "reordered_fail", "type_fail", "rename", "quality"}
+
+
+def _drift_source(case: str, policy: dict) -> dict:
+    raw = {
+        "source": {"name": f"drift_{case}", "format": "csv", "patterns": [f"drift_{case}_*.csv"]},
+        "reader": {
+            "options": {"header": True, "enforceSchema": False},
+            "columns_type": {"id": "long", "amount": "double", "label": "string"},
+        },
+        "storage": {
+            "format": "parquet",
+            "mode": "overwrite",
+            "raw_path": "raw/",
+            "staging_path": "staging/",
+        },
+        "schema_drift": policy,
+    }
+    if case == "quality":
+        raw["quality"] = {"checks": [{"type": "not_null", "column": "id"}]}
+    return raw
+
+
+@pytest.fixture(scope="module")
+def drift_outcomes(tmp_path_factory, spark_utc):
+    base = tmp_path_factory.mktemp("golden_drift")
+    for engine in ("spark", "polars"):
+        sources = base / engine / "config" / "sources"
+        sources.mkdir(parents=True)
+        for case, (policy, _) in DRIFT_CASES.items():
+            raw = _drift_source(case, policy)
+            data = raw if engine == "spark" else _polars_config(raw)
+            (sources / f"drift_{case}.yaml").write_text(yaml.safe_dump(data, sort_keys=False))
+    data_dir = base / "data"
+    data_dir.mkdir()
+    rows = []
+    for index, (case, (_, text)) in enumerate(DRIFT_CASES.items(), 100):
+        (data_dir / f"drift_{case}_1.csv").write_text(text)
+        rows.append({"id": index, "file_path": str(data_dir / f"drift_{case}_1.csv")})
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setattr(read_files_job, "start_parent_watchdog", lambda: None)
+        monkeypatch.setattr(read_files_job, "get_spark_session", lambda name: spark_utc)
+        monkeypatch.setattr(SparkEngine, "close", lambda self: None)
+        spark = _run(read_files_job, monkeypatch, base, "spark", rows)
+        polars = _run(polars_job, monkeypatch, base, "polars", rows)
+    cases = {row["id"]: case for row, case in zip(rows, DRIFT_CASES, strict=True)}
+    return base, cases, spark, polars
+
+
+def test_p5_9_both_engines_exit_7_with_the_same_statuses_and_messages(drift_outcomes):
+    _, cases, (spark_code, spark_calls), (polars_code, polars_calls) = drift_outcomes
+    # 7 passe avant 6 (D4) : quatre échecs de dérive et un contrôle qualité.
+    assert spark_code == polars_code == 7
+    spark, polars = _final(spark_calls), _final(polars_calls)
+    assert spark == polars  # statut et message, fichier par fichier
+    by_case = {cases[i]: value for i, value in polars.items()}
+    assert {c for c, (status, _) in by_case.items() if status == "failed"} == DRIFT_FAILED
+    assert by_case["removed_fail"][1] == "schema drift: removed [label]"
+    assert by_case["added_fail"][1] == "schema drift: added [extra]"
+    assert by_case["reordered_fail"][1] == (
+        "schema drift: reordered [amount, id, label] (expected [id, amount, label])"
+    )
+    assert by_case["type_fail"][1] == (
+        "schema drift: type incompatible [id: expected long, observed string]"
+    )
+    assert by_case["rename"][1] == (
+        "schema drift: removed [label]; added [labels] (probable rename: label -> labels)"
+    )
+    assert by_case["quality"][1].startswith("quality checks failed: not_null(id)")
+
+
+def test_p5_9_both_engines_write_the_same_lake(drift_outcomes):
+    base = drift_outcomes[0]
+    spark, polars = _partitions(base / "spark" / "lake"), _partitions(base / "polars" / "lake")
+    assert sorted(spark) == sorted(polars)
+    for partition, spark_files in spark.items():
+        assert _rows(polars[partition]) == _rows(spark_files), partition
+        assert {_physical(f) for f in polars[partition]} == {_physical(f) for f in spark_files}
+    names = set(polars)
+    # Une dérive bloquante n'écrit ni raw ni staging (D6 : la colonne ajoutée acceptée non plus).
+    for case in ("added_fail", "removed_fail", "reordered_fail", "type_fail", "rename"):
+        assert not any(f"drift_{case}_1.csv" in p for p in names if not p.startswith("quality/"))
+    # ... mais la dérive est lue dans quality/<table>.
+    assert any("quality/drift_removed_fail" in p for p in names)
+
+
+def test_p5_9_accepted_drift_is_read_by_name_and_extra_is_dropped(drift_outcomes):
+    base = drift_outcomes[0]
+    for engine in ("spark", "polars"):
+        lake = base / engine / "lake"
+
+        def table(zone, case, lake=lake):
+            files = [f for f in lake.rglob("*.parquet") if f"{zone}/drift_{case}/" in str(f)]
+            return [row for f in files for row in pq.read_table(f).to_pylist()]
+
+        for zone in ("raw", "staging"):
+            added = table(zone, "added_warn")
+            assert sorted(r["id"] for r in added) == [1, 2]
+            assert all("extra" not in r for r in added)
+        removed = table("raw", "removed_warn")
+        assert sorted((r["id"], r["label"]) for r in removed) == [(1, None), (2, None)]
+        reordered = table("raw", "reordered_warn")
+        assert sorted((r["id"], r["amount"], r["label"]) for r in reordered) == [
+            (1, 1.5, "a"),
+            (2, 2.5, "b"),
+        ]
+        assert sorted((r["id"] for r in table("raw", "type_ok")), key=lambda v: v is None) == [
+            1,
+            None,
+        ]
+        # Les dérives acceptées, avec la politique, dans quality/<table>.
+        drift = table("quality", "added_warn")
+        assert [(r["check_name"], r["check_type"], r["status"]) for r in drift] == [
+            ("schema_drift(added)", "schema_drift", "warn")
+        ]
+        assert '"policy":"warn"' in drift[0]["check_definition"]
+        assert table("quality", "ok") == []
+        # Dérive acceptée et contrôle bloquant : les deux dans la même partition.
+        assert sorted(r["check_name"] for r in table("quality", "quality")) == [
+            "not_null(id)",
+            "schema_drift(added)",
+        ]

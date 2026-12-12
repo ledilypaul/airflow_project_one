@@ -98,6 +98,9 @@ job supprime d'abord cette partition de résultats, qu'elle ait ou non une secti
 l'écriture du staging échoue après des contrôles réussis, les résultats de cette tentative sont
 retirés. Lisez les résultats **avec** le statut du fichier dans `file_list`.
 
+Les dérives de schéma (P5-9) s'y ajoutent, une ligne par cas, avec `check_type = schema_drift` :
+voir [](derive-de-schema.md).
+
 ## Dans le dépôt
 
 - `examples/config/sources/imdb.yaml` déclare `not_null(id)` et `unique(id)` en `warn` pour un premier vrai

@@ -89,7 +89,7 @@ valide ainsi les configs sous le même moteur par défaut et la même racine que
 pod du driver a un autre environnement.
 
 **Retries.** `ReadFilesSparkSubmitOperator`, une sous-classe de `SparkSubmitOperator`, lit le code
-de sortie du job. Les codes **déterministes** (2, 3, 5, 6 : voir [](job-spark.md)) deviennent une
+de sortie du job. Les codes **déterministes** (2, 3, 5, 6, 7 : voir [](job-spark.md)) deviennent une
 `AirflowFailException`, jamais rejouée puisqu'elle échouerait de la même façon. Les autres échecs
 (1, 4, un signal, une erreur avant le lancement) gardent les `retries` de la source.
 
@@ -98,7 +98,7 @@ de sortie du job. Les codes **déterministes** (2, 3, 5, 6 : voir [](job-spark.m
 
 **Le moteur (`source.engine`) choisit la tâche de lecture** (P5-8). Le job Polars tourne dans un
 sous-processus de la tâche : un manque de mémoire le tue, pas le worker. Mêmes codes de sortie, même
-règle (2, 3, 5 et 6 ne sont pas retentés), même ligne `airflow_failure` (`polars_exit_code`).
+règle (2, 3, 5, 6 et 7 ne sont pas retentés), même ligne `airflow_failure` (`polars_exit_code`).
 `ingest__unmatched` prend le moteur par défaut (`PIPELINE_DEFAULT_ENGINE`).
 
 ## `transform_dag`

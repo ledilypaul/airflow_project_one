@@ -51,6 +51,7 @@ def test_p2_6_exit_code_constants():
     assert read_files_job.EXIT_PARENT_GONE == 4
     assert read_files_job.EXIT_INVALID_CONFIG == 5
     assert read_files_job.EXIT_QUALITY_FAILED == 6
+    assert read_files_job.EXIT_SCHEMA_DRIFT == 7
 
 
 @pytest.mark.parametrize(

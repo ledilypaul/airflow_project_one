@@ -59,6 +59,7 @@ concepts/dbt
 
 configuration/sources
 configuration/qualite
+configuration/derive-de-schema
 ```
 
 ```{toctree}
@@ -66,6 +67,7 @@ configuration/qualite
 :maxdepth: 1
 
 exploitation/base-de-donnees
+exploitation/derive-de-schema
 exploitation/lignage
 exploitation/observabilite
 exploitation/api-rest
