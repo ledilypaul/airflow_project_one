@@ -95,6 +95,16 @@ def _csv_options(config: SourceConfig) -> dict:
     }
 
 
+def _spark_reads_by_position(config: SourceConfig) -> bool:
+    """Spark avec `header` et un schéma déclaré, sans `enforceSchema: false` (son
+    défaut est true) : le schéma est appliqué de force et les noms de l'en-tête
+    sont ignorés (C-2). Les colonnes se nomment par position, comme sans en-tête."""
+    if config.engine != "spark" or not config.reader.columns_type:
+        return False
+    options = {k.lower(): v for k, v in config.reader.options.items()}
+    return options.get("enforceschema", True) is not False
+
+
 def _observe_csv(path: str, config: SourceConfig) -> Schema | None:
     options = _csv_options(config)
     header = options.get("has_header", True)
@@ -108,7 +118,7 @@ def _observe_csv(path: str, config: SourceConfig) -> Schema | None:
     ).collect()
     if not frame.columns:
         return None
-    if header:
+    if header and not _spark_reads_by_position(config):
         names = frame.columns
     else:  # positionnel : les noms du YAML d'abord, puis ceux que le moteur donne
         declared = list(config.reader.columns_type or {})

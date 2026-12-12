@@ -34,6 +34,7 @@ from pipeline.schema.drift import (
     compare,
     drift_results,
     expected_from_columns_type,
+    unjudged_types,
 )
 from pipeline.schema.model import Schema
 from storage.lake_root import LakeRootError, resolve_lake_root
@@ -343,7 +344,8 @@ def check_schema_drift(
 
     Expected schema: `reader.columns_type`, else the schema of the last
     `processed` file of the source (of the same file for a default config,
-    which reads unrelated files); none for the first file. A file that
+    which reads unrelated files, and which is read as is: an added column is
+    written); none for the first file. A file that
     cannot be observed (non-local path, unreadable sample) is read as before,
     with a warning: the read gives its own error when the file is bad.
     """
@@ -366,8 +368,15 @@ def check_schema_drift(
         if reference is None:  # the first file of a source is the reference
             return None, observed.to_json(), []
         expected = Schema.from_json(reference)
+    typed = bool(config.reader.columns_type)
     report = compare(
-        expected, observed, config.schema_drift, typed=bool(config.reader.columns_type)
+        expected,
+        observed,
+        config.schema_drift,
+        typed=typed,
+        unjudged=unjudged_types(config),
+        # A default config writes raw only and loses nothing silently: it is read as is.
+        write_added=default_config and not typed,
     )
     results = drift_results(report)
     if report.reported and not report.blocking and config.staging_target is None:

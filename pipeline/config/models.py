@@ -499,13 +499,23 @@ class SourceConfig(_StrictModel):
         header = (
             options.get("header", False) if engine == "spark" else options.get("has_header", True)
         )
-        if self.source.format in ("csv", "txt") and header is True:
-            return []
-        return [
-            f"schema_drift.on_reordered: {self.schema_drift.on_reordered!r} exige une source "
-            "csv/txt avec en-tête (`header: true`, ou `has_header` pour Polars) : sans lui, "
-            "les colonnes se lisent par position ou le format a son propre schéma"
-        ]
+        if self.source.format not in ("csv", "txt") or header is not True:
+            return [
+                f"schema_drift.on_reordered: {self.schema_drift.on_reordered!r} exige une source "
+                "csv/txt avec en-tête (`header: true`, ou `has_header` pour Polars) : sans lui, "
+                "les colonnes se lisent par position ou le format a son propre schéma"
+            ]
+        if (
+            engine == "spark"
+            and self.reader.columns_type
+            and options.get("enforceSchema") is not False
+        ):
+            return [
+                f"schema_drift.on_reordered: {self.schema_drift.on_reordered!r} exige "
+                "`enforceSchema: false` avec `columns_type` : Spark, par défaut, applique le "
+                "schéma par position et ignore les noms de l'en-tête"
+            ]
+        return []
 
     def _storage_problems(self) -> list[str]:
         if self.storage is None:

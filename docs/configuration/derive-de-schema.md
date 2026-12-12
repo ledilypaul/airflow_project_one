@@ -60,8 +60,31 @@ la colonne ajoutée en déclenchent une.
   fichiers sans rapport sous un même nom de source, la référence est le dernier état **du même
   fichier**.
 
-La référence d'un fichier est le schéma de ce qui a été **écrit** : une colonne ajoutée acceptée n'y
-figure pas.
+Sans `columns_type`, la référence est le schéma attendu **mis à jour** par chaque fichier `processed` :
+
+- une colonne **ajoutée** acceptée n'y figure pas (elle n'est pas écrite) ;
+- une colonne **retirée** acceptée y reste : quand elle revient, elle est lue et écrite comme avant, pas
+  « ajoutée » ;
+- un **élargissement** n'est pas une dérive, et la référence prend le type le plus large : `null` vers
+  tout, `int` < `long` < `double`, `float` < `double`, `date` < `timestamp`, tout < `string` (Parquet et
+  xlsx ; pour un CSV, un type devenu texte reste jugé sur les valeurs). Le chemin inverse (`double` vers
+  `int` en Parquet) est un type incompatible.
+
+Les configs de repli (`config/defaults/`, raw seul) font exception à « une colonne ajoutée n'est jamais
+écrite » : le fichier y est lu tel quel, la colonne ajoutée est écrite, et la dérive est seulement
+signalée.
+
+## Options Spark et `enforceSchema`
+
+Avec Spark, certaines options changent la lecture d'une valeur que l'observation ne suit pas : le type
+des colonnes concernées n'est alors **pas jugé** (la structure l'est toujours) : `dateFormat` (colonnes
+`date`), `timestampFormat` et `timestampNTZFormat` (`timestamp`), `nanValue`, `positiveInf`,
+`negativeInf` (`float`, `double`), `locale` (tous les types numériques, `date`, `timestamp`).
+
+Avec `header: true` et `columns_type`, Spark applique par défaut le schéma **par position** et ignore les
+noms de l'en-tête (`enforceSchema: true`) : un fichier `identifiant,montant` est conforme à `{id, amount}`.
+Seul `enforceSchema: false` fait lire (et comparer) par nom ; `on_reordered` autre que `fail` l'exige
+alors, sous Spark, quand `columns_type` est déclaré.
 
 ## Ce qui est observé
 

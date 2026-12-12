@@ -34,6 +34,7 @@ Versioning : [Semantic Versioning](https://semver.org/lang/fr/) — `MAJOR.MINOR
 
 ### Changed
 
+- **Dérive de schéma, revue (P5-9)** : sous Spark, le type des colonnes touchées par `dateFormat`, `timestampFormat`, `timestampNTZFormat`, `nanValue`, `positiveInf`, `negativeInf` ou `locale` n'est plus jugé (la structure l'est toujours) ; avec `header: true` et `columns_type` sans `enforceSchema: false`, les colonnes se comparent par position (Spark ignore alors l'en-tête), et `on_reordered` autre que `fail` exige `enforceSchema: false` ; sans `columns_type`, un élargissement de type (`null` vers tout, `int` < `long` < `double`, `date` < `timestamp`, tout < `string`) n'est plus une dérive et la référence prend le type le plus large ; une colonne retirée acceptée reste dans la référence, donc une colonne qui revient est écrite ; les configs de repli (`config/defaults/`) écrivent une colonne ajoutée (dérive seulement signalée). Remise à zéro d'une référence : `docs/exploitation/derive-de-schema.md`.
 - **Un fichier dont les colonnes ne correspondent plus à `columns_type` sort en code 7** (dérive de schéma, P5-9) au lieu de l'erreur d'en-tête du reader (code 1, rejoué). Un fichier conforme est lu comme avant.
 - `SECURITY.md` : versions maintenues et signalement privé des vulnérabilités (remplace le modèle GitHub).
 - README : badges, liens vers la documentation publiée, l'image et la licence.

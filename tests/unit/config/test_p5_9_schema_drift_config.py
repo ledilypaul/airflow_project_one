@@ -67,6 +67,30 @@ def test_p5_9_reordered_other_than_fail_needs_a_csv_with_header(reader, fmt, eng
     SourceConfig.model_validate({**raw, "schema_drift": {"on_reordered": "fail"}})
 
 
+@pytest.mark.parametrize(
+    ("options", "accepted"),
+    [
+        ({"header": True}, False),  # Spark applies columns_type by position, names ignored
+        ({"header": True, "enforceSchema": True}, False),
+        ({"header": True, "enforceSchema": False}, True),
+    ],
+)
+def test_p5_9_spark_enforce_schema_true_reads_by_position(options, accepted):
+    raw = {
+        **BASE,
+        "reader": {"options": options, "columns_type": {"id": "long"}},
+        "schema_drift": {"on_reordered": "warn"},
+    }
+    if accepted:
+        SourceConfig.model_validate(raw)
+    else:
+        with pytest.raises(ValidationError, match="enforceSchema"):
+            SourceConfig.model_validate(raw)
+    # without a declared schema the names come from the header whatever enforceSchema says
+    raw["reader"] = {"options": options}
+    SourceConfig.model_validate(raw)
+
+
 def test_p5_9_example_configs_are_unchanged_by_the_default_policy():
     from pathlib import Path
 

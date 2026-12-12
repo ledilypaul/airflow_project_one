@@ -8,7 +8,9 @@ moteur, ni Airflow.
 - `reordered` : les colonnes communes ne sont pas dans l'ordre attendu ;
 - `type_change` : aucune valeur non vide de l'échantillon ne se convertit dans
   le type attendu (D5 ; en dessous, ce n'est pas une dérive). Sans échantillon
-  (parquet, xlsx), deux types différents.
+  (parquet, xlsx), deux types différents. Quand la référence est un fichier
+  précédent (pas de `columns_type`), un élargissement n'est pas une dérive
+  (`_widens`) et la référence devient le type joint le plus large.
 
 Un renommage probable (une colonne retirée et une ajoutée aux noms proches,
 `difflib` seuil 0,8) complète le message ; il ne déclenche aucune politique.
@@ -22,12 +24,19 @@ from dataclasses import dataclass
 from pipeline.config import SourceConfig
 from pipeline.config.models import SchemaDriftSection
 from pipeline.config.quality import SchemaDriftCheck
-from pipeline.config.types import TYPE_ALIASES
+from pipeline.config.types import NEUTRAL_TYPES, TYPE_ALIASES
 from pipeline.quality.results import FAIL, WARN, CheckResult
 from pipeline.schema.model import Column, Schema
 
 RENAME_THRESHOLD = 0.8
 _LABELS = {"type_change": "type incompatible"}
+# Chaque type, avec ceux où il s'élargit (hors `string` et `null`, traités à part).
+_WIDER = {"int": {"long", "double"}, "long": {"double"}, "float": {"double"}, "date": {"timestamp"}}
+# Options CSV de Spark qui changent la lecture d'une valeur : l'observation (celle
+# de Polars) ne les suit pas, donc elle ne juge pas le type des colonnes concernées.
+_SPARK_DATE = ("dateformat",)
+_SPARK_TIMESTAMP = ("timestampformat", "timestampntzformat")
+_SPARK_FRACTIONAL = ("nanvalue", "positiveinf", "negativeinf")
 
 
 @dataclass(frozen=True)
@@ -111,11 +120,42 @@ def expected_from_columns_type(columns_type: dict[str, str]) -> Schema:
     )
 
 
+def unjudged_types(config: SourceConfig) -> frozenset[str]:
+    """Types attendus dont l'observation ne sait pas juger la conversion (C-1) :
+    sous Spark, `dateFormat` (date), `timestampFormat` / `timestampNTZFormat`
+    (timestamp), `nanValue` / `positiveInf` / `negativeInf` (float, double) et
+    `locale` (tout type numérique, date, timestamp). Les contrôles de structure
+    restent faits. Polars n'a aucune de ces options."""
+    if config.engine != "spark" or config.source.format not in ("csv", "txt"):
+        return frozenset()
+    given = {k.lower() for k in config.reader.options}
+    types: set[str] = set()
+    if given & set(_SPARK_DATE):
+        types.add("date")
+    if given & set(_SPARK_TIMESTAMP):
+        types.add("timestamp")
+    if given & set(_SPARK_FRACTIONAL):
+        types |= {name for name, t in NEUTRAL_TYPES.items() if t.fractional}
+    if "locale" in given:
+        types |= {name for name, t in NEUTRAL_TYPES.items() if t.numeric} | {"date", "timestamp"}
+    return frozenset(types)
+
+
 def compare(
-    expected: Schema, observed: Schema, policy: SchemaDriftSection, *, typed: bool
+    expected: Schema,
+    observed: Schema,
+    policy: SchemaDriftSection,
+    *,
+    typed: bool,
+    unjudged: frozenset[str] = frozenset(),
+    write_added: bool = False,
 ) -> DriftReport:
     """`typed` : `expected` vient de `reader.columns_type` (lecture positionnelle
-    typée, colonnes absentes remplies de null) ; sinon d'un fichier précédent."""
+    typée, colonnes absentes remplies de null) ; sinon d'un fichier précédent.
+    `unjudged` : types attendus dont la conversion n'est pas jugée (`unjudged_types`).
+    `write_added` (config de repli, donc sans `columns_type`) : le fichier est lu tel
+    quel, une colonne ajoutée acceptée est donc écrite (le contrat de
+    `config/defaults/` est que rien n'est perdu en silence)."""
     exp = {c.name.casefold(): c for c in expected.columns}
     obs = {c.name.casefold(): c for c in observed.columns}
     removed = [c.name for c in expected.columns if c.name.casefold() not in obs]
@@ -140,7 +180,9 @@ def compare(
             )
         )
     changed = [
-        (obs[k].name, exp[k].type, obs[k].type) for k in common if _incompatible(exp[k], obs[k])
+        (obs[k].name, exp[k].type, obs[k].type)
+        for k in common
+        if exp[k].type not in unjudged and _incompatible(exp[k], obs[k], typed)
     ]
     if changed:
         detail = "; ".join(f"{n}: expected {e}, observed {o}" for n, e, o in changed)
@@ -148,15 +190,63 @@ def compare(
         found.append(Drift("type_change", names, f"[{detail}]", policy.on_type_change))
 
     structural = any(d.kind != "type_change" for d in found)
-    plan = _plan(expected, observed, exp, obs, typed) if structural else None
-    written = Schema(tuple(c for c in observed.columns if c.name.casefold() in exp))
+    plan = _plan(expected, observed, exp, obs, typed) if structural and not write_added else None
+    if typed:
+        written = Schema(tuple(c for c in observed.columns if c.name.casefold() in exp))
+    else:
+        written = _reference(expected, observed, obs, write_added)
     return DriftReport(tuple(found), _renames(removed, added), plan, written)
 
 
-def _incompatible(expected: Column, observed: Column) -> bool:
+def _widens(narrow: str, wide: str, *, to_string: bool = True) -> bool:
+    """`wide` contient `narrow` : égaux, `null` vers tout, int < long < double,
+    float < double, date < timestamp, tout < string (sauf `to_string=False`)."""
+    narrow, wide = narrow.lower(), wide.lower()
+    return (
+        narrow == wide
+        or narrow == "null"
+        or (to_string and wide == "string")
+        or wide in _WIDER.get(narrow, ())
+    )
+
+
+def _incompatible(expected: Column, observed: Column, typed: bool) -> bool:
     if observed.convertible is None:  # pas d'échantillon : le type physique
-        return expected.type != observed.type
+        return expected.type != observed.type and (
+            typed or not _widens(expected.type, observed.type)
+        )
+    # Avec échantillon, « devenu texte » est déjà jugé par les valeurs : `string`
+    # n'est pas un élargissement, sinon un nombre devenu texte passerait.
+    if not typed and _widens(expected.type, observed.type, to_string=False):
+        return False
     return observed.non_empty > 0 and expected.type not in observed.convertible
+
+
+def _reference(expected: Schema, observed: Schema, obs: dict, write_added: bool) -> Schema:
+    """La référence du fichier suivant (C-3, C-4) : les colonnes attendues, avec le
+    type joint le plus large de l'attendu et de l'observé, et l'attendu gardé quand
+    la colonne est absente (C-4 : une colonne qui revient n'est pas « ajoutée ») ou
+    n'a aucune valeur (rien à apprendre). Les colonnes ajoutées s'y ajoutent
+    seulement si elles sont écrites."""
+    columns = []
+    for column in expected.columns:
+        seen = obs.get(column.name.casefold())
+        if seen is None or (seen.convertible is not None and seen.non_empty == 0):
+            columns.append(column)
+            continue
+        if _widens(column.type, seen.type):
+            joined = seen.type
+        elif _widens(seen.type, column.type):
+            joined = column.type
+        else:
+            joined = seen.type
+        columns.append(Column(seen.name, joined))
+    if write_added:
+        known = {c.name.casefold() for c in expected.columns}
+        columns += [
+            Column(c.name, c.type) for c in observed.columns if c.name.casefold() not in known
+        ]
+    return Schema(tuple(columns))
 
 
 def _renames(removed: list[str], added: list[str]) -> tuple[tuple[str, str], ...]:

@@ -93,6 +93,61 @@ def test_p5_9_added_column_is_accepted_by_default_and_not_written(tmp_path, monk
     assert raw and "c" not in pq.read_table(raw[0]).column_names
 
 
+def _raw_columns(tmp_path, name):
+    files = [f for f in (tmp_path / "lake" / "raw").rglob("*.parquet") if name in str(f)]
+    return pq.read_table(files[0]).column_names
+
+
+def test_p5_9_removed_then_returning_column_is_written_again(tmp_path, monkeypatch):
+    """Ratchet (C-4): an accepted removal keeps the column in the reference, so it is
+    not `added` (and never written) when it comes back."""
+    memory = Memory()
+    config = {"schema_drift": {"on_removed": "warn"}}
+    _run(tmp_path, monkeypatch, memory, {1: ("feed_1.csv", "a,b\n1,x\n")}, config)
+    assert _run(tmp_path, monkeypatch, memory, {2: ("feed_2.csv", "a\n2\n")}, config) == 0
+    assert [c["name"] for c in memory.saved[2]["columns"]] == ["a", "b"]  # b is still expected
+    assert "b" not in _raw_columns(tmp_path, "feed_2")  # nothing to fill without columns_type
+    assert _run(tmp_path, monkeypatch, memory, {3: ("feed_3.csv", "a,b\n3,z\n")}, config) == 0
+    assert "b" in _raw_columns(tmp_path, "feed_3")
+    assert memory.saved[3] == memory.saved[1]
+
+
+def test_p5_9_widening_across_files_is_not_a_drift_and_moves_the_reference(tmp_path, monkeypatch):
+    memory = Memory()
+    _run(tmp_path, monkeypatch, memory, {1: ("feed_1.csv", "n\n1\n")})
+    assert _run(tmp_path, monkeypatch, memory, {2: ("feed_2.csv", "n\n1.5\n")}) == 0
+    assert memory.saved[2]["columns"] == [{"name": "n", "type": "double"}]
+    assert _run(tmp_path, monkeypatch, memory, {3: ("feed_3.csv", "n\n2\n")}) == 0
+
+
+def test_p5_9_a_default_config_reads_and_writes_an_added_column(tmp_path, monkeypatch, caplog):
+    """The fallback configs lose nothing silently: the drift is logged, the column is written."""
+    default = {
+        "source": {
+            "name": "default_csv",
+            "format": "csv",
+            "patterns": ["*.csv"],
+            "engine": "polars",
+        },
+        "storage": {**STORAGE, "staging_path": None},
+    }
+    memory = Memory()
+    for file_id, text in ((1, "a\n1\n"), (2, "a,c\n1,z\n")):
+        assert (
+            _run(
+                tmp_path,
+                monkeypatch,
+                memory,
+                {file_id: ("other.csv", text)},
+                defaults={"csv": default},
+            )
+            == 0
+        )
+    assert "added [c]" in caplog.text
+    assert "c" in _raw_columns(tmp_path, "other.csv")
+    assert [c["name"] for c in memory.saved[2]["columns"]] == ["a", "c"]
+
+
 def test_p5_9_ignore_policy_reports_nothing_but_still_drops_the_column(
     tmp_path, monkeypatch, caplog
 ):

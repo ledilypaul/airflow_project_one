@@ -44,13 +44,31 @@ changé et décider, source par source, si le changement bloque.
 - **Type incompatible.** `aucune valeur non vide ne se convertit` (valeurs vides ignorées ; une colonne sans
   valeur ne change jamais de type). Sans échantillon (Parquet, xlsx) : deux types différents.
 - **Référence.** `columns_type`, sinon `observed_schema` de la dernière ligne `processed` de la source
-  (`id` décroissant, hors la ligne courante). On enregistre ce qui a été **écrit** : une colonne ajoutée
-  acceptée n'y est pas, donc le fichier suivant la signale et la retire de nouveau (D6 reste vrai).
-  Conséquence : une colonne retirée acceptée sort de la référence ; si elle revient, elle est « ajoutée ».
+  (`id` décroissant, hors la ligne courante). Sans `columns_type`, la référence est le schéma **attendu mis
+  à jour** par le fichier (`_reference`, revue C-3 et C-4) : les colonnes attendues, dans leur ordre, avec le
+  type joint le plus large de l'attendu et de l'observé. Une colonne ajoutée acceptée n'y entre pas (D6 : le
+  fichier suivant la signale et la retire de nouveau). Une colonne **retirée** acceptée y reste, avec son
+  type : sans cela, quand elle revient elle serait « ajoutée », donc jamais écrite (effet de cliquet, C-4).
+  Une colonne sans aucune valeur dans l'échantillon garde le type attendu (rien à apprendre). Pour réinitialiser
+  une référence : voir `docs/exploitation/derive-de-schema.md`.
+- **Élargissement (C-3).** Sans `columns_type`, un type observé plus large que la référence n'est pas une
+  dérive : `null` vers tout, `int` < `long` < `double` (donc Arrow `int32` < `int64` < `double`), `float` <
+  `double`, `date` < `timestamp`, tout < `string` ; la référence devient le type joint. L'inverse (rétrécir)
+  reste un `type_change` sans échantillon. Pour le CSV (échantillon), la règle est `type attendu dans les
+  types convertibles, ou élargissement` **sans** le cas « vers `string` » : un type inféré `string` veut dire
+  qu'aucune valeur ne se convertit, ce que D5 appelle un changement (sinon un nombre devenu texte passerait).
+  Parquet et xlsx (sans échantillon) acceptent « vers `string` ». `columns_type` ne s'élargit jamais : le
+  contrat est le YAML.
 - **Écart à la spec : les configs de repli.** La spec compare une source par défaut au dernier fichier
   `processed` « de la même source ». `ingest__unmatched` lit des fichiers sans rapport sous un seul nom de
   source (`unmatched`) : comparer l'un à l'autre ferait échouer chaque fichier. Pour une config de
   `defaults/`, la référence est donc le dernier état **du même `file_path`**.
+- **Décision (revue C-4) : les configs de repli sont exemptées de D6.** Elles n'écrivent que raw et leur
+  contrat (`config/defaults/*.yaml`) est que rien n'est perdu en silence : une colonne ajoutée y est lue et
+  écrite normalement (pas de plan de lecture, le fichier est lu tel quel), et entre dans la référence ; la
+  dérive reste signalée (`warn` dans le log, une ligne `quality/` s'il y a une zone staging, `fail` si la
+  config le demande). D6 (colonne ajoutée jamais écrite) vaut pour les sources dédiées. Avec `columns_type`
+  dans une config de repli, rien ne change.
 - **Lecture par nom (D6).** Dérive acceptée (ajout, retrait, ordre) : un `ReadPlan`. Pour csv/txt avec
   `columns_type`, le reader reçoit un `columns_type` reconstruit dans l'ordre du fichier (types déclarés,
   `string` pour les colonnes ajoutées) : le contrôle d'en-tête (`enforceSchema: false`, Polars) passe, et la
@@ -68,6 +86,19 @@ changé et décider, source par source, si le changement bloque.
 - **Options Spark traduites** pour l'observation (`SPARK_TO_POLARS_OPTIONS`) : `sep`/`delimiter`, `header`,
   `quote`, `comment`, `nullValue`, `lineSep`. Sans `header`, Spark lit la première ligne comme une donnée
   (`_c0...`) : c'est ce que l'observation fait (`has_header=False`). Les autres options sont ignorées.
+- **Options Spark qui changent la conversion d'une valeur (revue C-1).** L'observation applique les règles de
+  Polars : elle ne les suit pas, donc **le type des colonnes concernées n'est pas jugé** (`unjudged_types`,
+  type attendu dans l'ensemble ; la structure reste contrôlée : ajout, retrait, ordre, nombre de colonnes).
+  `dateFormat` : `date` ; `timestampFormat`, `timestampNTZFormat` : `timestamp` ; `nanValue`, `positiveInf`,
+  `negativeInf` : `float` et `double` ; `locale` : tout type numérique, `date` et `timestamp`. Noms comparés
+  sans tenir compte de la casse, comme Spark. Sans cela, `dateFormat: dd/MM/yyyy` avec `d: date` sortait en
+  `type_change` (code 7) alors que Spark lit la colonne.
+- **`header` sans `enforceSchema: false` (revue C-2).** Spark applique alors `columns_type` **par position** et
+  ignore les noms de l'en-tête (`enforceSchema` vaut true par défaut). L'observation nomme donc les colonnes
+  par position avec `columns_type` (les suivantes `_c<i>`), comme sans en-tête ; nombre de colonnes et types
+  restent contrôlés. Lire par nom (`on_reordered` autre que `fail`) n'a de sens qu'avec `enforceSchema: false`
+  : `SourceConfig` le refuse sous Spark avec `columns_type` (sans `columns_type`, les noms viennent de
+  l'en-tête, la règle ne s'applique pas).
 
 ## Faits vérifiés (2026-12-12)
 
@@ -96,6 +127,9 @@ changé et décider, source par source, si le changement bloque.
 - Une vraie base peuplée avec l'ancien schéma : seul le rejeu du script sur une base vide puis sur elle-même
   a été fait. Les lignes d'avant n'ont pas de `observed_schema` : le premier fichier `processed` après le
   déploiement sert de référence.
+- Les décisions de la revue (C-1 à C-4) sont testées sur l'observation, `compare` et l'orchestration (moteur
+  Polars) ; aucune n'a été rejouée avec une lecture Spark réelle (`dateFormat`, `locale`, `enforceSchema`
+  par défaut avec un en-tête différent).
 - Le CSV **sans en-tête** avec une colonne ajoutée ou retirée acceptée, de bout en bout, sous Spark (la
   construction du schéma positionnel est testée, pas la lecture complète).
 - xlsx : les options Excel de Spark sont celles de pandas ; l'observation ne suit que `sheet_name`. Sous
