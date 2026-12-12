@@ -41,3 +41,5 @@ lineage/
 # Documentation Sphinx (make docs)
 docs/_build/
 docs/reference/autodoc/
+
+graphify-out/

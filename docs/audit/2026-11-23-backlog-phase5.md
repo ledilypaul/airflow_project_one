@@ -7,6 +7,9 @@
   (S1…S5, B1…B3, M1…M6, A1) et de l'historique des entrées P0 à P4-1.
 - **Légende :** 🔍 constaté à la lecture du code au 2026-11-23 · ❓ à vérifier dans la doc officielle
   avant d'implémenter (règle de l'agent `airflow-modernizer`)
+- **Mise à jour du 2026-12-12 :** jalon « Fiabiliser l'ingestion » (voir « Ordre et dépendances »).
+  Ajout de P5-13 et P5-14, P3-3 découpé en P3-3a et P3-3b, fiches P5-5 et P5-9 complétées avec les
+  décisions D1 à D9 du 2026-12-11.
 
 ## Décisions validées
 
@@ -52,7 +55,7 @@
 | P5-2 | 5 · Produit | Config indépendante du moteur : types neutres (+ `long`), `source.engine`, options validées par (moteur, format), plus de PySpark dans `pipeline.config` | P5-1 | M |
 | P5-3 | 5 · Produit | Fabrique de DAGs : un DAG `ingest__<source>` par YAML (listing, lecture, Asset), section `listing` et `schedule` dans le YAML, fin de `extractor_config.yaml` | P5-2 | L |
 | P5-4 | 5 · Produit | Génération de la couche staging dbt (sources, `stg_<table>__current`, contrats) depuis les YAML, vérifiée en CI | P5-3 | M |
-| P5-5 | 5 · Produit | Onboarding : génère un YAML de source validé à partir d'un fichier exemple (schéma inféré, contrôles proposés) | P5-2 | M |
+| P5-5 | 5 · Produit | Onboarding : génère un YAML de source validé à partir d'un fichier exemple (schéma inféré, contrôles proposés) | P5-9 | M |
 | P5-6 | 5 · Moteur | Interface `Engine` ; le code Spark actuel passe derrière, sans changement de comportement | P5-2 | M |
 | P5-7 | 5 · Moteur | Moteur Polars : lecture, nettoyage, contrôles qualité, écriture du lake, lignage ; tests de parité avec Spark | P5-6 | L |
 | P5-8 | 5 · Moteur | Exécution Polars dans Airflow (tâche, pool, codes de sortie), ressources par source sur Kubernetes, Spark en groupe optionnel, défaut `polars` | P5-3, P5-7 | M |
@@ -60,9 +63,12 @@
 | P5-10 | 5 · Produit | Explication de la dérive par LLM (optionnelle, local par défaut), correctif YAML proposé, jamais appliqué seul | P5-9 | S |
 | P5-11 | 5 · Produit | Export Postgres du staging (`exports:`), idempotent, par Connection Airflow | P5-3 | M |
 | P5-12 | 5 · Produit | Étude : partitionnement métier paramétrable et passage à Iceberg | P5-7 | S |
+| P5-13 | 5 · Produit | Quarantaine des lignes non conformes (valeurs non convertibles, sévérité `quarantine`), seuil `max_ratio`, zone `quarantine/<table>` | P5-9 | M |
+| P5-14 | 5 · Sécurité | Image publiée scannée (Trivy), SBOM et attestation de provenance signée dans `release.yml` | — | S |
 | P3-1 | 3 · Reste | Services Airflow dans le compose, **ou** retrait de Redis (rien ne l'utilise, licence 7.4 en suspens) | — | S |
 | P3-2 | 3 · Reste | Production Kubernetes : stockage multi-nœuds (RWX ou lake objet), NetworkPolicies, `spark.authenticate`, Ingress, suivi des digests | — | L |
-| P3-3 | 3 · Reste | Alertmanager et notification (Slack, e-mail), Grafana | — | M |
+| P3-3a | 3 · Reste | Notifications des alertes : Alertmanager dans le compose, Slack et e-mail | — | S |
+| P3-3b | 3 · Reste | Grafana (tableaux de bord des métriques Airflow) | P3-3a | M |
 | P4-1 | 4 · Reste | Client API : `--wait`, dépause, lecture des tâches, essai sur kind | — | S |
 | P4-2 | 4 · API / ML | Premier pipeline ML (features → entraînement → registre) — **après la phase 5** | P5-4 | L |
 
@@ -294,9 +300,36 @@ chaque nouvelle source demande trois éditions manuelles.
   fichier existant sans `--force`. La sortie est déterministe.
 - Aucune donnée ne quitte la machine ; aucun LLM (voir P5-10 pour l'option).
 
+**Complété le 2026-12-12 (décisions D7 et suivantes).**
+- **Prérequis P5-9** : les types sont inférés avec les règles de conversion de `pipeline/schema/`
+  (P5-9), dans l'ordre `boolean`, `int`, `long`, `double`, `date`, `timestamp`, puis `string`. Un
+  type proposé se relit donc sans perte. Le YAML produit contient la section `schema_drift` avec
+  ses valeurs par défaut, et un exemple de section `quarantine` en commentaire (P5-13).
+- **Latin-1 (D7)** : Polars ne lit que `utf8` et `utf8-lossy`. Un fichier en latin-1 donne
+  `engine: spark` dans le YAML produit, avec un avertissement. La doc explique comment convertir
+  le fichier en UTF-8 pour rester sur Polars.
+- **Collisions** : la commande charge les sources existantes (`SourceRegistry.load_valid`) et
+  refuse un nom déjà pris, des motifs qui recouvrent ceux d'une autre source ou des tables du lake
+  imbriquées, avec un message qui dit quoi faire.
+- **Séparateur** : choisi parmi `,`, `;`, tabulation et `|`, sur la régularité du nombre de champs
+  des premières lignes. Une égalité est signalée.
+- **Données personnelles** : les valeurs proposées pour `accepted_values` viennent des données et
+  seront commitées. Seuls les textes courts sont retenus, et le résumé affiché rappelle de vérifier
+  qu'aucune n'est une donnée personnelle.
+- **Code** : la logique vit dans `pipeline/onboarding/` (Polars seulement, sans Airflow ni Spark),
+  le script reste un point d'entrée. Le YAML est construit comme un dictionnaire, validé, rendu
+  avec ses commentaires, puis relu et comparé au dictionnaire. Aucune nouvelle dépendance.
+- La cible Makefile `onboard` prend `FILE`, `NAME`, `ENGINE`, `OUTPUT` et `FORCE`.
+
 **Critères d'acceptation.** Les fixtures CSV (`;` et latin-1, `,` avec en-tête), XLSX et Parquet
 donnent des YAML valides. La lecture d'une fixture avec le YAML produit ne donne aucune colonne
-entièrement nulle due à un mauvais type, en Spark comme en Polars une fois P5-7 livré.
+entièrement nulle due à un mauvais type, avec chaque moteur capable de la lire (la fixture
+latin-1 est réservée à Spark, D7). Deux exécutions sur le même fichier donnent le même YAML. Un nom
+déjà pris, des motifs qui se recouvrent et un fichier existant sans `--force` sont refusés.
+
+**À vérifier** ❓. Un classeur XLSX à plusieurs feuilles (première feuille et avertissement, ou
+paramètre obligatoire). Les formats de date reconnus, qui doivent être ceux que les deux moteurs
+relisent.
 
 ### P5-6 — Interface `Engine` ; Spark derrière, sans changement de comportement
 
@@ -421,12 +454,47 @@ en streaming quand le format le permet.
 - Les résultats vont dans la table qualité existante (`check_type: schema_drift`, détail JSON dans
   `message`), ce qui réutilise dbt, les alertes et la doc.
 - Un nouveau code de sortie **7** (`EXIT_SCHEMA_DRIFT`) est déterministe, donc sans retry. Il faut
-  mettre à jour `CLAUDE.md`, `failure_alert`, la priorité de `final_exit_code` (à documenter :
-  7 passe avant 6 ?) et les tests.
+  mettre à jour `CLAUDE.md`, `failure_alert`, la priorité de `final_exit_code` et les tests.
 
-**Critères d'acceptation.** Une fixture pour chaque type de dérive et pour chaque moteur. La
-politique `warn` laisse passer le fichier en `processed`, la politique `fail` donne `failed` et le
-code 7.
+**Complété le 2026-12-12 (décisions D4, D5, D6).**
+- **Priorité des codes (D4)** : 7 passe avant 6. Quand tous les échecs d'un run sont déterministes
+  (dérive ou contrôle qualité bloquant), le run sort en 7 dès qu'un fichier a échoué pour dérive,
+  sinon en 6. Le code 1 reste prioritaire dès qu'un échec n'est pas déterministe. `7` rejoint
+  `NO_RETRY` dans `utils/exit_codes.py`.
+- **Type incompatible (D5)** : sur un échantillon fixe (les 1 000 premières lignes, sortie
+  déterministe), une colonne est en type incompatible quand **aucune** valeur non vide ne se
+  convertit dans le type déclaré. En dessous, ce n'est pas une dérive : les lignes fautives
+  relèvent de la quarantaine (P5-13) ou de la valeur nulle actuelle.
+- **Colonne ajoutée acceptée (D6)** : avec `on_added: warn` ou `ignore`, elle n'est écrite ni en raw
+  ni en staging. Elle est seulement listée dans le rapport de dérive.
+- **Lecture par nom** : quand une dérive est acceptée, le schéma positionnel passé au reader est
+  construit dans l'ordre observé du fichier (types déclarés pour les colonnes connues, `string`
+  pour les ajoutées), puis les colonnes ajoutées sont retirées et les autres remises dans l'ordre
+  déclaré. La conversion reste celle du parser CSV de chaque moteur.
+- **Échec** : une dérive bloquante passe le fichier en `failed` avec un message lisible (par
+  exemple `schema drift: removed [country]; added [pays] (renommage probable de country)`), et
+  rien n'est écrit dans le lake pour ce fichier. La relance se fait par *Clear* de la tâche de
+  lecture, après correction du YAML.
+- **Observation commune** : nouveau module `pipeline/schema/observe.py` (Polars et pyarrow, sans
+  Spark ni Airflow), appelé par une nouvelle méthode `Engine.observe_schema(path, config)` des deux
+  moteurs. Les règles de conversion de `from_text` y passent, car le job Spark ne doit pas
+  importer `pipeline/engine/polars`. La comparaison est un module pur, `pipeline/schema/drift.py`.
+- **Mémoire du schéma** : nouvelle colonne `observed_schema` (JSONB) dans `file_list`, ajoutée par
+  `utils/SQL/script_tables.sql` (toujours idempotent). Elle sert de référence aux sources sans
+  `columns_type`, y compris sans zone staging. Le premier fichier d'une source ne déclenche rien.
+- **Configuration** : `SchemaDriftSection` (`extra="forbid"`) ; une politique autre que `fail` sur
+  `on_reordered` exige une source CSV avec en-tête.
+
+**Critères d'acceptation.** Une fixture pour chaque type de dérive et pour chaque moteur, avec le
+même statut, le même message et le même code de sortie (test doré étendu). La politique `warn`
+laisse passer le fichier en `processed`, la politique `fail` donne `failed` et le code 7. Une source
+sans `columns_type` détecte la dérive par rapport au fichier précédent. Les sources sans section
+`schema_drift` gardent leur comportement sur des fichiers conformes.
+
+**À vérifier** ❓. Un chemin distribué (`hdfs://`, `s3://`) sous Spark, que Polars ne lit pas
+forcément : il faut alors observer le schéma par Spark. Le coût d'une seconde ouverture du fichier
+pour l'échantillon. Le comportement de Spark avec un schéma construit dans l'ordre observé et
+`enforceSchema: false`.
 
 ### P5-10 — Explication de la dérive par LLM (optionnelle)
 
@@ -498,15 +566,142 @@ un instantané complet : le volume croît à chaque run et l'état courant se re
 **Livrable.** `docs/architecture/<date>-p5-12-partitioning-iceberg.md`, avec une recommandation et
 un prototype minimal pour chaque moteur, puis des entrées de backlog si la migration est retenue.
 
+### P5-13 — Quarantaine des lignes non conformes
+
+**Constat** 🔍. Une valeur qui ne se convertit pas dans le type déclaré devient nulle, sans trace
+(mode PERMISSIVE de Spark, `from_text` en Polars). Une ligne qui échoue à un contrôle bloquant fait
+échouer tout le fichier : les lignes correctes n'atteignent pas le staging.
+
+**Cible.**
+- Section optionnelle par source :
+  ```yaml
+  quarantine:
+    max_ratio: 0.05       # au-delà de 5 % de lignes écartées, le fichier entier échoue
+  ```
+- **Valeurs non convertibles** : avec une section `quarantine`, une ligne dont une colonne déclarée
+  contient un texte non vide qui ne se convertit pas va en quarantaine, au lieu d'entrer en staging
+  avec une valeur nulle.
+- **Contrôles ligne à ligne** : nouvelle sévérité `quarantine` pour `not_null`, `accepted_values`,
+  `range` et `regex`. Les lignes en échec vont en quarantaine, les autres en staging. `unique` et
+  `row_count` portent sur l'ensemble du fichier et refusent cette sévérité au chargement.
+- **Seuil** : au-delà de `max_ratio` (entre 0 et 1, défaut 0,05), le fichier échoue comme sur un
+  contrôle bloquant (code 6) et rien n'entre en staging.
+- **Table** `quarantine/<table>/`, partitionnée comme les autres zones : colonnes déclarées en
+  texte (valeurs d'origine), `quarantine_reasons` (liste de textes, par exemple
+  `conversion: amount='12,5' vers double` ou `not_null(order_id)`), `lake_file_id`,
+  `lake_ingested_at`. Les deux writers produisent le même schéma Parquet. Préfixe `quarantine/`
+  réservé, comme `quality/`.
+- Sous le seuil, le fichier reste `processed` ; le nombre de lignes écartées apparaît dans les
+  résultats qualité et dans le log. La zone raw garde toutes les lignes.
+- **Un prédicat par contrôle** : chaque moteur expose le prédicat « ligne en échec » de chaque
+  contrôle ligne à ligne, utilisé à la fois par l'agrégation actuelle et par la quarantaine.
+- **Ordre dans `write_to_lake`** : raw, nettoyage, séparation des lignes non convertibles,
+  séparation par contrôles `quarantine`, contrôles restants, seuil, écriture de la quarantaine,
+  puis du staging. La partition de quarantaine du fichier est retirée en début de traitement
+  (idempotence), comme celle des résultats qualité.
+- **Lignage** : la table de quarantaine est déclarée en sortie, avec le même nom pour les deux
+  moteurs (`utils/lake_lineage.py`).
+
+**Critères d'acceptation.** Un fichier de 100 lignes dont 3 fautives donne 97 lignes en staging,
+3 en quarantaine avec leurs raisons, le statut `processed` et le code 0, à l'identique avec les
+deux moteurs. Au-delà du seuil : `failed`, code 6, staging vide pour ce fichier. Une relance
+réécrit exactement la partition de quarantaine. Sans section `quarantine` ni sévérité
+`quarantine`, le comportement ne change pas.
+
+**À vérifier** ❓. Que `columnNameOfCorruptRecord` de Spark 4.3 (mode PERMISSIVE) marque exactement
+les lignes que la règle Polars désigne (texte vide, espaces, valeurs partiellement convertibles).
+Le coût mémoire d'une séparation de plus. La place de la quarantaine par rapport à la
+déduplication du nettoyage.
+
+### P5-14 — Image publiée scannée, SBOM et attestation de provenance
+
+**Constat** 🔍. `release.yml` publie l'image sur GHCR sans la scanner ni la signer.
+
+**Cible.** Dans le job `image` de `.github/workflows/release.yml` :
+1. `make image`, comme aujourd'hui.
+2. Scan de l'image locale **avant le push** par l'image officielle de Trivy épinglée par digest,
+   la même que le job `trivy-images` de `ci.yml` (pas de `trivy-action`, compromise en mars 2026).
+   `--severity HIGH,CRITICAL --ignore-unfixed`, `.trivyignore` lu. **D1 : rapport seul** en 1.1.0
+   (un `::warning::` par vulnérabilité), bloquant après tri des résultats.
+3. SBOM CycloneDX par le même Trivy.
+4. Push, puis lecture du digest (`docker inspect`, `RepoDigests`).
+5. Attestation de provenance (`actions/attest-build-provenance`, `push-to-registry: true`) et
+   attestation du SBOM, sur `ghcr.io/<owner>/<repo>` et le digest (SLSA Build niveau 2).
+6. Le SBOM rejoint les fichiers de la release (artefact passé au job `github-release`).
+
+Le job `image` obtient `id-token: write` et `attestations: write` en plus de `packages: write`
+(liste blanche de `tests/unit/test_p3_4_supply_chain.py`). `scripts/release_notes.py` ajoute la
+commande de vérification :
+`gh attestation verify oci://ghcr.io/<owner>/<repo>:X.Y.Z --owner <owner>`.
+
+**Critères d'acceptation.** Une relance manuelle du workflow produit une attestation visible dans
+l'onglet *Attestations*. `gh attestation verify` réussit sur l'image publiée et échoue sur une
+autre. Le SBOM est joint à la release. Le pin Trivy est identique dans `ci.yml` et `release.yml`
+(test). Hors périmètre : SLSA niveau 3, cosign séparé, image construite à chaque PR.
+
+**À vérifier** ❓. Nom, dernière version et SHA des actions d'attestation (provenance et SBOM).
+L'attestation poussée vers GHCR quand le package est privé. La durée du scan d'une image de
+4,15 Go et le nombre de vulnérabilités de l'image de base Airflow 3.4.
+
+### P3-3a — Notifications des alertes
+
+**Constat** 🔍. Les cinq règles de `deploy/observability/rules/airflow.yml` (deux critiques, trois
+avertissements) ne s'affichent que dans l'interface de Prometheus. Personne n'est prévenu.
+
+**Cible.**
+- Service `alertmanager` dans `docker-compose.yaml`, profil `observability` : image épinglée par
+  tag et digest, port sur `127.0.0.1` seulement, `cap_drop: [ALL]`, `no-new-privileges`, racine en
+  lecture seule, réseau `observability`, configuration montée en lecture seule.
+- **Canaux (D2)** : Slack et e-mail, Slack testé en premier. Sans canal configuré, rien n'est
+  envoyé et rien n'échoue.
+- **Rythme (D3)** : une alerte critique part après 30 s et se répète toutes les 12 h tant qu'elle
+  reste active ; les avertissements sont regroupés sur 5 min et répétés une fois par jour. Un
+  message de résolution part à la fin de l'alerte.
+- Regroupement par `alertname` et `dag_id`. `AirflowSchedulerHeartbeatMissing` inhibe
+  `AirflowTaskStuckScheduled` et `AirflowDagRunStuckQueued`.
+- Configuration générée par `scripts/alertmanager_config.py`, sur le modèle de
+  `scripts/openlineage_transport.py` (dictionnaire sérialisé, jamais d'interpolation). Le webhook
+  Slack et le mot de passe SMTP sont lus dans `.env` puis écrits dans `secrets/alertmanager/`
+  (droits 600, ignoré par git et `.dockerignore`), lus par Alertmanager via ses options `*_file`.
+  Jamais en clair dans la configuration, sur une ligne de commande ou dans un log.
+- Section `alerting` dans `deploy/observability/prometheus.yml`, et annotation `runbook_url` vers
+  la doc publiée sur chaque règle.
+
+**Critères d'acceptation.** La cible `observability-up` démarre Alertmanager et Prometheus lui
+transmet ses alertes. Avec un canal de test, un DAG en échec produit un message en moins de
+2 minutes, puis un message de résolution. Sans canal, aucune erreur et aucun envoi. `amtool
+check-config` tourne en CI (par l'image d'Alertmanager, comme promtool). Hors périmètre : Grafana
+(P3-3b), alertes sur Kubernetes, routage par source.
+
+**À vérifier** ❓. Dernière version d'Alertmanager et prise en charge des options `*_file` pour
+Slack et SMTP. L'outil de test des envois (récepteur webhook local ou serveur SMTP de test).
+Webhook entrant ou application Slack.
+
 ## Ordre et dépendances
+
+### Jalon « Fiabiliser l'ingestion » (versions 1.1.0 et 1.2.0)
+
+Décidé le 2026-12-11, après la v1.0.0. Ordre conseillé :
+
+1. P5-14 (image scannée et attestée) ;
+2. P3-3a (notifications) ;
+3. P5-9 (dérive de schéma), puis la release 1.1.0 ;
+4. P5-13 (quarantaine), après P5-9 ;
+5. P5-5 (onboarding), après P5-9, puis la release 1.2.0.
+
+Chaque entrée garde sa branche et sa note de conception dans `docs/architecture/` (D9), qui reprend
+la fiche ci-dessus.
+
+### Phase 5
 
 - P5-0 → P5-1 → P5-2, puis trois branches indépendantes à partir de P5-2 :
   - produit : P5-3 → P5-4, et P5-3 → P5-11 ;
-  - onboarding : P5-5 ;
-  - moteur : P5-6 → P5-7, et P5-6 → P5-9 → P5-10.
+  - onboarding : P5-5 (attend aussi P5-9 depuis le 2026-12-12) ;
+  - moteur : P5-6 → P5-7, et P5-6 → P5-9 → P5-10, et P5-9 → P5-13.
 - P5-8 attend P5-3 **et** P5-7. P5-12 attend P5-7.
-- Ordre conseillé pour un seul agent : P5-0, P5-1, P5-2, P5-3, P5-4, P5-5, P5-6, P5-7, P5-8, P5-9,
-  P5-10, P5-11, P5-12.
+- Ordre conseillé pour un seul agent (au 2026-11-23) : P5-0, P5-1, P5-2, P5-3, P5-4, P5-5, P5-6,
+  P5-7, P5-8, P5-9, P5-10, P5-11, P5-12. Livrés depuis : P5-0 à P5-4, P5-6 à P5-8. La suite suit
+  le jalon ci-dessus.
 
 Jalon de démo après P5-4 (`v0.5.0`) : « je dépose un YAML, j'obtiens un pipeline complet avec
 staging dbt ». Jalon produit après P5-8 (`v1.0.0`) : les deux moteurs, Polars par défaut.
