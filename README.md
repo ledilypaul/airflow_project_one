@@ -75,6 +75,14 @@ docker pull ghcr.io/ledilypaul/airflow_project_one:<version>
 
 C'est l'image du déploiement Kubernetes de développement (voir la page *Kubernetes*).
 
+Elle est scannée par Trivy avant sa publication (rapport dans le journal du workflow, sans blocage),
+son SBOM CycloneDX est joint à la release, et sa provenance est attestée (SLSA Build niveau 2,
+Sigstore). Pour vérifier qu'une image vient de ce dépôt :
+
+```bash
+gh attestation verify oci://ghcr.io/ledilypaul/airflow_project_one:<version> --owner ledilypaul
+```
+
 ## Licence
 
 Distribué sous licence [Apache 2.0](LICENSE).

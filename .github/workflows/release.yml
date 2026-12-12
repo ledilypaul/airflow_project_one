@@ -56,13 +56,23 @@ jobs:
           VERSION: ${{ steps.tag.outputs.version }}
         run: python3 scripts/release_notes.py "$VERSION" > /dev/null
 
+  # P5-14 : l'image est scannée (rapport seul, D1), son SBOM CycloneDX est produit, puis elle
+  # est poussée et attestée (provenance SLSA Build niveau 2 et SBOM, signées par Sigstore,
+  # stockées avec l'image sur GHCR). Trivy tourne par son image officielle, la même (version et
+  # digest) que le job `trivy-images` de ci.yml : un test garde les deux pins égaux. Pas de
+  # trivy-action (détournée en mars 2026). Vérification : `gh attestation verify` (voir les notes
+  # de release et docs/exploitation/ci-securite.md).
   image:
-    name: Image on GHCR
+    name: Image on GHCR (scan, SBOM, attestations)
     needs: check
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
+      id-token: write
+      attestations: write
+    env:
+      TRIVY_IMAGE: ghcr.io/aquasecurity/trivy:0.70.0@sha256:be1190afcb28352bfddc4ddeb71470835d16462af68d310f9f4bca710961a41e
     steps:
       - name: Checkout the tag
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -79,6 +89,53 @@ jobs:
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
           make image IMAGE_REPOSITORY="$image" IMAGE_TAG="$VERSION"
 
+      # RAPPORT SEUL (D1) : HIGH et CRITICAL avec correctif, un `::warning::` par constat, le
+      # tableau dans le journal ; `.trivyignore` est lu (répertoire de travail du conteneur).
+      # Passer en bloquant se décide après tri du premier rapport. Une erreur du scan lui-même
+      # (base de vulnérabilités, socket Docker) fait échouer le job.
+      - name: Scan the image with Trivy (report only)
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          set -eu
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:$VERSION"
+          mkdir -p "$RUNNER_TEMP/trivy-cache" "$RUNNER_TEMP/trivy-out"
+          trivy() {
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+              -v "$RUNNER_TEMP/trivy-cache:/root/.cache" -v "$RUNNER_TEMP/trivy-out:/out" \
+              -v "$GITHUB_WORKSPACE:/work:ro" -w /work "$TRIVY_IMAGE" "$@"
+          }
+          trivy image --quiet --severity HIGH,CRITICAL --ignore-unfixed \
+            --format json --output /out/report.json "$image"
+          echo "::group::Trivy report"
+          trivy convert --format table /out/report.json
+          echo "::endgroup::"
+          python3 - "$RUNNER_TEMP/trivy-out/report.json" <<'PY'
+          import json, sys
+
+          report = json.load(open(sys.argv[1]))
+          found = [v for r in report.get("Results") or [] for v in r.get("Vulnerabilities") or []]
+          if found:
+              print(f"::warning title=Trivy image::{len(found)} HIGH/CRITICAL avec correctif (rapport seul)")
+          for v in found:
+              print(
+                  f"::warning title=Trivy image::{v['VulnerabilityID']} {v['Severity']} "
+                  f"{v['PkgName']} {v['InstalledVersion']} -> {v.get('FixedVersion', '?')}"
+              )
+          PY
+
+      # CycloneDX : composants seulement (Trivy n'y met pas les vulnérabilités par défaut).
+      - name: Generate the CycloneDX SBOM
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          set -eu
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:$VERSION"
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$RUNNER_TEMP/trivy-cache:/root/.cache" -v "$RUNNER_TEMP/trivy-out:/out" \
+            "$TRIVY_IMAGE" image --quiet --format cyclonedx --output /out/sbom.cdx.json "$image"
+          test -s "$RUNNER_TEMP/trivy-out/sbom.cdx.json"
+
       - name: Push the image
         env:
           VERSION: ${{ needs.check.outputs.version }}
@@ -88,6 +145,50 @@ jobs:
           printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker push "$image:$VERSION"
           docker logout ghcr.io
+
+      # Le digest que le registre a enregistré au push (et non un digest recalculé).
+      - name: Read the pushed digest
+        id: digest
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          set -eu
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          digest=$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image:$VERSION" | sed -n "s|^$image@||p" | head -n 1)
+          if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::no registry digest for the pushed image"
+            exit 1
+          fi
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "name=$image" >> "$GITHUB_OUTPUT"
+
+      # `create-storage-record: false` : l'enregistrement de stockage demande la permission
+      # `artifact-metadata`, hors de la liste blanche du projet ; il n'est pas nécessaire à
+      # `gh attestation verify`.
+      - name: Attest the build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.digest.outputs.name }}
+          subject-digest: ${{ steps.digest.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
+
+      # actions/attest-sbom est dépréciée au profit d'actions/attest (même interface).
+      - name: Attest the SBOM
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.digest.outputs.name }}
+          subject-digest: ${{ steps.digest.outputs.digest }}
+          sbom-path: ${{ runner.temp }}/trivy-out/sbom.cdx.json
+          push-to-registry: true
+          create-storage-record: false
+
+      - name: Keep the SBOM for the release
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom
+          path: ${{ runner.temp }}/trivy-out/sbom.cdx.json
+          if-no-files-found: error
 
   github-release:
     name: GitHub release
@@ -109,6 +210,13 @@ jobs:
 
       - name: Build the wheel and the sdist
         run: uv build --out-dir dist
+
+      # Le SBOM de l'image (job `image`) rejoint les fichiers de la release.
+      - name: Download the SBOM
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sbom
+          path: dist
 
       - name: Write the release notes
         env:
