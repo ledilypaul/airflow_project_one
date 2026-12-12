@@ -11,6 +11,9 @@ et `config/defaults/*.yaml` (P2-1, constat M4).
     schema_drift: on_added, on_removed,
               on_reordered, on_type_change -> que faire d'un fichier dont le schéma
                                           dérive (P5-9, optionnel, valeurs par défaut)
+    quarantine: max_ratio                -> écarter les lignes non conformes dans
+                                          quarantine/<table> au lieu de les perdre
+                                          ou de faire échouer le fichier (P5-13, optionnel)
 
 `extra="forbid"` partout : une clé inconnue ou mal orthographiée est une
 erreur, jamais ignorée. Les contrôles qui croisent les sections (storage
@@ -48,7 +51,13 @@ from pydantic import (
 )
 
 from pipeline.config.engine import Engine, default_engine
-from pipeline.config.quality import QUALITY_ZONE, QualitySection, quality_problems
+from pipeline.config.quality import (
+    QUALITY_ZONE,
+    QUARANTINE_COLUMNS,
+    QUARANTINE_ZONE,
+    QualitySection,
+    quality_problems,
+)
 from pipeline.config.reader_options import (
     ALIAS_GROUPS,
     POLARS_OPTION_TYPES,
@@ -314,6 +323,30 @@ class SchemaDriftSection(_StrictModel):
     )
 
 
+class QuarantineSection(_StrictModel):
+    """Quarantaine des lignes non conformes (P5-13). Avec cette section, une ligne
+    dont une valeur déclarée (`reader.columns_type`) ne se convertit pas, ou qui
+    échoue à un contrôle `severity: quarantine`, va dans `quarantine/<table>` avec
+    ses raisons, au lieu d'entrer en staging avec une valeur nulle ou de faire
+    échouer le fichier. Au-delà de `max_ratio` des lignes, le problème est
+    systématique : le fichier échoue (code 6) et rien n'entre en staging."""
+
+    max_ratio: float = Field(
+        default=0.05,
+        ge=0,
+        le=1,
+        description="Part maximale de lignes écartées, de 0 à 1 inclus (0,05 = 5 %).",
+    )
+
+    @field_validator("max_ratio", mode="before")
+    @classmethod
+    def _number(cls, value: Any) -> Any:
+        # `true` serait lu comme 1 ; un texte (`"5%"`) n'est pas un nombre.
+        if isinstance(value, bool) or not isinstance(value, int | float):
+            raise ValueError(f"nombre entre 0 et 1 attendu (0.05 pour 5 %), pas {value!r}")
+        return value
+
+
 class DbtSection(_StrictModel):
     generate: bool = Field(
         default=True,
@@ -346,6 +379,8 @@ class SourceConfig(_StrictModel):
     tags: list[Tag] = Field(default_factory=list, description="Étiquettes du DAG dans l'UI.")
     # P5-9 : comparaison du schéma du fichier au schéma attendu, avant la lecture.
     schema_drift: SchemaDriftSection = Field(default_factory=SchemaDriftSection)
+    # P5-13 : lignes non conformes écartées dans quarantine/<table> ; exige staging_path.
+    quarantine: QuarantineSection | None = None
     # P5-4 : couche staging dbt générée depuis cette config.
     dbt: DbtSection = Field(default_factory=DbtSection)
     # P5-8 : ressources du pod de la tâche Polars (KubernetesExecutor).
@@ -412,6 +447,24 @@ class SourceConfig(_StrictModel):
             return None
         return f"{QUALITY_ZONE}/{self.table}"
 
+    @property
+    def quarantine_target(self) -> str | None:
+        """Table des lignes écartées (`quarantine/<table>`), relative à LAKE_ROOT ;
+        None sans section `quarantine`."""
+        if self.quarantine is None:
+            return None
+        return self.quarantine_zone_target
+
+    @property
+    def quarantine_zone_target(self) -> str | None:
+        """`quarantine/<table>` dès que la source a une zone staging, section
+        `quarantine` ou non : le job y supprime la partition du (run, fichier)
+        avant chaque écriture, comme pour `quality/` : une source qui a perdu sa
+        section ne garde pas d'anciennes lignes écartées. None sans staging."""
+        if self.staging_target is None:
+            return None
+        return f"{QUARANTINE_ZONE}/{self.table}"
+
     @classmethod
     def problems_of_valid_sections(
         cls, raw: Mapping[str, Any], invalid_sections: Collection[str]
@@ -462,6 +515,9 @@ class SourceConfig(_StrictModel):
                 reader.columns_type if reader is not None else None,
                 storage.staging_path if storage is not None else None,
                 engine,
+                quarantine=(
+                    sections["quarantine"] is not None if "quarantine" in sections else None
+                ),
             )
         return problems
 
@@ -480,7 +536,9 @@ class SourceConfig(_StrictModel):
                 self.reader.columns_type,
                 self.storage.staging_path if self.storage is not None else None,
                 engine,
+                quarantine=self.quarantine is not None,
             )
+        problems += self._quarantine_problems(engine)
         problems += self._schema_drift_problems(engine)
         if self.execution is not None and engine != "polars":
             problems.append(
@@ -490,6 +548,51 @@ class SourceConfig(_StrictModel):
         if problems:
             raise ValueError("\n".join(problems))
         return self
+
+    def _quarantine_problems(self, engine: Engine) -> list[str]:
+        """La quarantaine écarte des lignes du staging : sans staging elle n'a pas de
+        sens ; sans rien qui puisse en écarter, elle ferait croire à une protection
+        qui n'existe pas."""
+        if self.quarantine is None:
+            return []
+        problems: list[str] = []
+        staging = self.storage.staging_path if self.storage is not None else None
+        if staging is None:
+            problems.append(
+                "quarantine: exige storage.staging_path : la quarantaine écarte des lignes du "
+                "staging, une source sans zone staging n'en a pas"
+            )
+        columns_type = self.reader.columns_type
+        converts = self.source.format in ("csv", "txt") and bool(columns_type)
+        by_check = self.quality is not None and any(
+            c.severity == "quarantine" for c in self.quality.checks
+        )
+        if not (converts or by_check):
+            problems.append(
+                "quarantine: rien ne peut écarter une ligne : déclarer `reader.columns_type` "
+                "(csv/txt : une valeur qui ne se convertit pas est écartée) ou un contrôle "
+                "`severity: quarantine` (not_null, accepted_values, range, regex)"
+            )
+        reserved = sorted(set(columns_type or ()) & set(QUARANTINE_COLUMNS))
+        if reserved:
+            problems.append(
+                f"reader.columns_type: {', '.join(map(repr, reserved))} réservé(s) à la "
+                "quarantaine (colonnes des lignes écartées) : renommer la colonne"
+            )
+        if engine == "spark":
+            options = {k.lower(): v for k, v in self.reader.options.items()}
+            mode = options.get("mode")
+            if mode is not None and str(mode).upper() != "PERMISSIVE":
+                problems.append(
+                    f"reader.options.mode: {mode!r} incompatible avec `quarantine` : le job lit "
+                    "en PERMISSIVE pour repérer les valeurs non convertibles"
+                )
+            if "columnnameofcorruptrecord" in options:
+                problems.append(
+                    "reader.options.columnNameOfCorruptRecord: incompatible avec `quarantine`, "
+                    "qui s'en sert pour repérer les valeurs non convertibles"
+                )
+        return problems
 
     def _schema_drift_problems(self, engine: Engine) -> list[str]:
         """Réordonner n'a de sens que pour un CSV dont les colonnes se lisent par nom."""
@@ -524,14 +627,17 @@ class SourceConfig(_StrictModel):
                 "en zone raw. Déclarer storage.format, storage.mode et storage.raw_path."
             ]
         reserved = [
-            f"storage.{field} {value!r} : la zone {QUALITY_ZONE!r} (casse ignorée) est réservée "
-            f"aux résultats des contrôles qualité (P2-3, {QUALITY_ZONE}/<table>/). "
-            "Choisir un autre répertoire."
+            f"storage.{field} {value!r} : la zone {zone!r} (casse ignorée) est réservée "
+            f"{use} ({zone}/<table>/). Choisir un autre répertoire."
             for field, value in (
                 ("raw_path", self.storage.raw_path),
                 ("staging_path", self.storage.staging_path),
             )
-            if value is not None and lake_relative_parts(value)[0].casefold() == QUALITY_ZONE
+            for zone, use in (
+                (QUALITY_ZONE, "aux résultats des contrôles qualité (P2-3)"),
+                (QUARANTINE_ZONE, "aux lignes écartées (P5-13)"),
+            )
+            if value is not None and lake_relative_parts(value)[0].casefold() == zone
         ]
         if reserved:
             return reserved
@@ -650,4 +756,5 @@ _SECTION_MODELS: dict[str, type[BaseModel]] = {
     "reader": ReaderSection,
     "storage": StorageSection,
     "quality": QualitySection,
+    "quarantine": QuarantineSection,
 }

@@ -193,6 +193,7 @@ def _lake_target_conflicts(configs: list[LoadedConfig]) -> list[str]:
             ("raw", loaded.config.raw_target),
             ("staging", loaded.config.staging_target),
             ("quality", loaded.config.quality_target),
+            ("quarantine", loaded.config.quarantine_target),
         )
         if target is not None
     ]

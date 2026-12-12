@@ -322,6 +322,8 @@ def build_source_dag(
         targets = [config.raw_target, config.staging_target]
         if config.quality is not None:
             targets.append(config.quality_target)
+        if config.quarantine is not None:
+            targets.append(config.quarantine_target)
         _add_read_tasks(
             list_files(),
             name,
