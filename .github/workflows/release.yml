@@ -144,7 +144,6 @@ jobs:
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
           printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker push "$image:$VERSION"
-          docker logout ghcr.io
 
       # Le digest que le registre a enregistré au push (et non un digest recalculé).
       - name: Read the pushed digest
@@ -189,6 +188,11 @@ jobs:
           name: sbom
           path: ${{ runner.temp }}/trivy-out/sbom.cdx.json
           if-no-files-found: error
+
+      # Après les attestations : actions/attest relit les identifiants de ~/.docker/config.json.
+      - name: Log out of the registry
+        if: always()
+        run: docker logout ghcr.io
 
   github-release:
     name: GitHub release

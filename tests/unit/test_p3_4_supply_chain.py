@@ -368,6 +368,9 @@ def test_p5_14_release_image_is_scanned_then_pushed_then_attested():
         assert steps[index]["with"]["push-to-registry"] is True
         assert steps[index]["with"]["subject-digest"] == "${{ steps.digest.outputs.digest }}"
     assert "sbom-path" in steps[sbom_attest]["with"]
+    # P5-14: attest reads ~/.docker/config.json, so logout must come after both attestations
+    logouts = [i for i, s in enumerate(steps) if "docker logout" in s.get("run", "")]
+    assert logouts and min(logouts) > sbom_attest
     # the SBOM reaches the release job
     assert any(s.get("with", {}).get("name") == "sbom" for s in steps)
     release_steps = jobs["github-release"]["steps"]
