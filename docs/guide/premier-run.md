@@ -105,5 +105,6 @@ d'une table est toujours « la partition du listing le plus récent » (voir `la
 | `list_files` échoue avec « source director ... does not exist » | le répertoire du listing n'existe pas pour ce worker | créer `./data/`, ou régler `listing.directories` |
 | Fichier `failed` avec `invalid reading config` | une config de lecture est invalide : le job sort avec le code 5 | corriger le YAML, voir [](../configuration/sources.md) |
 | Fichier `failed` avec `quality checks failed` | un contrôle bloquant a échoué : staging non écrit, code 6 | voir [](../configuration/qualite.md) |
+| Fichier `failed` avec `schema drift` | le schéma du fichier diffère du schéma attendu : rien n'est écrit, code 7 | voir [](../exploitation/derive-de-schema.md) |
 
 Les codes de sortie du job Spark sont détaillés dans [](../concepts/job-spark.md).
