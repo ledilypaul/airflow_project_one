@@ -74,6 +74,7 @@ def test_image_line_is_appended(tmp_path):
     notes = release_notes("1.1.0", root=_project(tmp_path, "1.1.0"), image="ghcr.io/o/r")
     assert notes.startswith("### Added")
     assert "docker pull ghcr.io/o/r:1.1.0" in notes
+    assert "gh attestation verify oci://ghcr.io/o/r:1.1.0 --owner o" in notes
 
 
 def test_the_real_changelog_has_the_current_version():

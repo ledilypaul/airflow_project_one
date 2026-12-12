@@ -37,8 +37,13 @@ WORKFLOW_FILES = sorted(WORKFLOWS_DIR.glob("*.y*ml"))
 ALLOWED_JOB_PERMISSIONS = {
     ("ci.yml", "gitleaks"): {"pull-requests": "read"},
     ("openlineage-jar-watch.yml", "watch"): {"issues": "write"},
-    # Release: push the image to GHCR, then create the GitHub release (two separate jobs).
-    ("release.yml", "image"): {"packages": "write"},
+    # Release: push the image to GHCR and attest it (P5-14: provenance and SBOM, signed through
+    # the job's OIDC token), then create the GitHub release (two separate jobs).
+    ("release.yml", "image"): {
+        "packages": "write",
+        "id-token": "write",
+        "attestations": "write",
+    },
     ("release.yml", "github-release"): {"contents": "write"},
     # GitHub Pages: the deploy job only, never the one that runs `make docs`.
     ("docs-pages.yml", "deploy"): {"pages": "write", "id-token": "write"},
@@ -324,3 +329,53 @@ def test_release_workflow_checks_the_version_before_publishing():
     assert "scripts/release_notes.py" in str(jobs["check"]["steps"])
     assert jobs["image"]["needs"] == "check"
     assert set(jobs["github-release"]["needs"]) == {"check", "image"}
+
+
+def test_p5_14_release_trivy_pin_is_the_one_of_the_ci():
+    # the published image is scanned by the same Trivy (version and digest) as the compose images
+    ci = _load(WORKFLOWS_DIR / "ci.yml")["jobs"]["trivy-images"]["env"]["TRIVY_IMAGE"]
+    release = _load(WORKFLOWS_DIR / "release.yml")["jobs"]["image"]["env"]["TRIVY_IMAGE"]
+    assert release == ci
+    assert re.fullmatch(r"ghcr\.io/aquasecurity/trivy:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}", ci)
+    # the official image, never trivy-action (hijacked in March 2026)
+    jobs = _load(WORKFLOWS_DIR / "release.yml")["jobs"]
+    assert not any("trivy" in s.get("uses", "") for j in jobs.values() for s in j["steps"])
+
+
+def test_p5_14_release_image_is_scanned_then_pushed_then_attested():
+    jobs = _load(WORKFLOWS_DIR / "release.yml")["jobs"]
+    steps = jobs["image"]["steps"]
+    names = [s["name"] for s in steps]
+    scan, sbom, push, digest, provenance, sbom_attest = (
+        names.index(n)
+        for n in (
+            "Scan the image with Trivy (report only)",
+            "Generate the CycloneDX SBOM",
+            "Push the image",
+            "Read the pushed digest",
+            "Attest the build provenance",
+            "Attest the SBOM",
+        )
+    )
+    # scan and SBOM before the push, attestations after the digest is read
+    assert scan < sbom < push < digest < provenance < sbom_attest
+    scan_script = steps[scan]["run"]
+    assert "--severity HIGH,CRITICAL" in scan_script and "--ignore-unfixed" in scan_script
+    assert "--exit-code" not in scan_script and "::warning" in scan_script  # D1: report only
+    assert "--format cyclonedx" in steps[sbom]["run"]
+    assert "RepoDigests" in steps[digest]["run"]
+    for index in (provenance, sbom_attest):
+        assert steps[index]["with"]["push-to-registry"] is True
+        assert steps[index]["with"]["subject-digest"] == "${{ steps.digest.outputs.digest }}"
+    assert "sbom-path" in steps[sbom_attest]["with"]
+    # P5-14: attest reads ~/.docker/config.json, so logout must come after both attestations
+    logouts = [i for i, s in enumerate(steps) if "docker logout" in s.get("run", "")]
+    assert logouts and min(logouts) > sbom_attest
+    # the SBOM reaches the release job
+    assert any(s.get("with", {}).get("name") == "sbom" for s in steps)
+    release_steps = jobs["github-release"]["steps"]
+    assert any(
+        s.get("uses", "").startswith("actions/download-artifact@")
+        and s["with"] == {"name": "sbom", "path": "dist"}
+        for s in release_steps
+    )

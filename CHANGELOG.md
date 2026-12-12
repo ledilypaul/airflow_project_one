@@ -25,6 +25,7 @@ Versioning : [Semantic Versioning](https://semver.org/lang/fr/) — `MAJOR.MINOR
 
 ### Added
 
+- **Image publiée scannée, SBOM et attestations (P5-14)** : le job `image` de `release.yml` scanne l'image avec Trivy avant le push (même image officielle et même digest que `trivy-images`, rapport seul : un `::warning::` par vulnérabilité HIGH/CRITICAL corrigeable), produit un SBOM CycloneDX (joint à la release), puis atteste la provenance (SLSA Build niveau 2) et le SBOM sur le digest poussé. Les notes de release donnent `gh attestation verify oci://ghcr.io/<owner>/<repo>:X.Y.Z --owner <owner>`. Le job demande en plus `id-token: write` et `attestations: write`.
 - **Licence Apache 2.0** (`LICENSE`, `license` dans `pyproject.toml`, labels OCI de l'image).
 - **Workflow `release.yml`** : un tag `vX.Y.Z` publie l'image sur `ghcr.io/ledilypaul/airflow_project_one:X.Y.Z`, puis la release GitHub avec le wheel, le sdist et les notes de cette section du CHANGELOG (`scripts/release_notes.py`, qui refuse un tag différent de la version de `pyproject.toml`). Relançable à la main sur un tag existant.
 - **Workflow `docs-pages.yml`** : la documentation est publiée sur GitHub Pages à chaque push sur `main`.

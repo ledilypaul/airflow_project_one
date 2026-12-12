@@ -8,7 +8,8 @@ It refuses (exit 1, one ``error: ...`` line on stderr) when:
 - ``CHANGELOG.md`` has no ``## [X.Y.Z]`` section, or an empty one.
 
 Otherwise it prints the section body (heading and closing ``---`` removed) on stdout,
-then, with ``--image``, the ``docker pull`` line of the published image. Exit 0.
+then, with ``--image``, the ``docker pull`` line of the published image and the
+``gh attestation verify`` command that checks its provenance (P5-14). Exit 0.
 
 Standard library only: the workflow runs it with the runner's Python, before any
 ``uv sync``.
@@ -60,7 +61,13 @@ def release_notes(version: str, *, root: Path = PROJECT_ROOT, image: str | None 
         raise ReleaseError(f"pyproject.toml declares version {declared}, not {version}")
     notes = changelog_section((root / "CHANGELOG.md").read_text(encoding="utf-8"), version)
     if image:
-        notes += f"\n\n### Image\n\n```bash\ndocker pull {image}:{version}\n```"
+        # `ghcr.io/<owner>/<repo>`: the owner is the second path segment (attestations are
+        # searched in that account)
+        owner = image.split("/")[1]
+        notes += (
+            f"\n\n### Image\n\n```bash\ndocker pull {image}:{version}\n"
+            f"gh attestation verify oci://{image}:{version} --owner {owner}\n```"
+        )
     return notes + "\n"
 
 
