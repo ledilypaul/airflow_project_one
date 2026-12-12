@@ -14,12 +14,14 @@ import threading
 import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import NoReturn
+from typing import Any, NoReturn
 
 from pipeline.config import ConfigError, SourceConfig, SourceRegistry
 from pipeline.engine.base import Engine, Frame
+from pipeline.quality.quarantine import quarantine_result
 from pipeline.quality.results import (
     ERROR,
+    QUARANTINE,
     WARN,
     CheckResult,
     QualityChecksError,
@@ -139,6 +141,18 @@ def write_to_lake(
     section they are recorded alone. Without a staging zone they are only
     logged by the caller.
 
+    P5-13: with a `quarantine` section, `data` was read with `flag_conversions`
+    (the unconvertible values). The order is: raw (every row, the unconvertible
+    values null as before), the rows with a value that does not convert are set
+    aside (before the cleanup: a row whose columns all turned null would be
+    dropped as empty, and two different texts that both turned null would be
+    merged as duplicates, without a trace), cleanup, the checks of severity
+    `quarantine` (on the cleaned rows) set their failing rows aside, the other
+    checks run on the rows kept, the threshold (`quarantine.max_ratio`: above
+    it a blocking result, as a failed check), then `quarantine/<table>` and
+    staging. The quarantine partition of this (run, file) is removed first,
+    like the quality results. Without a `quarantine` section nothing changes.
+
     Caching: the read is persisted (raw, then staging); the cleaned rows too
     when checks run. The read is released as soon as the checks have
     materialized the cleaned rows (C-10); everything is released at the end,
@@ -156,8 +170,13 @@ def write_to_lake(
         "source_file": source_file,
         "file_id": file_id,
     }
+    quarantine = config.quarantine
     if staging_target is not None:
         engine.delete_partition(config.quality_zone_target, run_id=run_id, source_file=source_file)
+        if quarantine is not None:
+            engine.delete_partition(
+                config.quarantine_target, run_id=run_id, source_file=source_file
+            )
     persisted: list[Frame] = []
     if staging_target is not None:
         # Two writes from the same read: keep it rather than reading and
@@ -165,29 +184,42 @@ def write_to_lake(
         data = engine.persist(data)
         persisted.append(data)
     try:
-        written = {"raw": engine.write_lake(data, config.raw_target, **partition)}
+        raw = engine.declared_columns(data) if quarantine is not None else data
+        written = {"raw": engine.write_lake(raw, config.raw_target, **partition)}
         if staging_target is not None:
+            converted = None
+            if quarantine is not None:
+                data, converted = engine.split_unconvertible(data)
             staged = engine.clean_for_staging(data)
-            if config.quality is not None:
+            rejected = None
+            if config.quality is not None or quarantine is not None:
                 # The checks (one aggregation, one groupBy per `unique`) and
                 # the staging write all read the cleaned rows: cleaned once.
                 staged = engine.persist(staged)
                 persisted.append(staged)
-                results = [*drift, *_run_checks(engine, staged, config, partition, staging_target)]
-                # C-10: the checks' aggregation materialized `staged`; the
-                # read is no longer needed for the staging write.
-                engine.unpersist(data)
+                staged, results, rejected = _check_and_quarantine(
+                    engine, staged, converted, config, partition, staging_target
+                )
+                if quarantine is None:
+                    # C-10: the checks' aggregation materialized `staged`; the
+                    # read is no longer needed for the staging write. (The
+                    # rows set aside are still read from it.)
+                    engine.unpersist(persisted[0])
                 written["quality"] = _record_results(
-                    engine, config, partition, staging_target, results
+                    engine, config, partition, staging_target, [*drift, *results]
                 )
             elif drift:
                 written["quality"] = _record_results(
                     engine, config, partition, staging_target, list(drift)
                 )
             try:
+                if rejected is not None:
+                    written["quarantine"] = engine.write_quarantine(
+                        rejected, config.quarantine_target, **partition
+                    )
                 written["staging"] = engine.write_lake(staged, staging_target, **partition)
             except Exception:
-                if config.quality is not None or drift:
+                if config.quality is not None or drift or quarantine is not None:
                     _forget_results(engine, config, partition)
                 raise
     finally:
@@ -196,18 +228,12 @@ def write_to_lake(
     return written
 
 
-def _run_checks(
-    engine: Engine,
-    staged: Frame,
-    config: SourceConfig,
-    partition: dict,
-    staging_target: str,
-) -> list:
-    """`Engine.run_checks`, closed by default (C-1): if it raises, the
-    staging partition of this (run, file) is removed before
+def _closed(engine: Engine, partition: dict, staging_target: str, action: Callable[[], Any]):
+    """`action()` (an engine call on the cleaned rows), closed by default (C-1):
+    if it raises, the staging partition of this (run, file) is removed before
     `QualityChecksError` is raised, with a one-line message."""
     try:
-        return engine.run_checks(staged, config.quality.checks)
+        return action()
     except Exception as exc:  # noqa: BLE001 - anything unexpected blocks staging
         message = f"quality checks could not run: {short_error(exc)}"
         try:
@@ -224,6 +250,70 @@ def _run_checks(
         raise QualityChecksError(message) from exc
 
 
+def _check_and_quarantine(
+    engine: Engine,
+    staged: Frame,
+    converted: Frame | None,
+    config: SourceConfig,
+    partition: dict,
+    staging_target: str,
+) -> tuple[Frame, list[CheckResult], Frame | None]:
+    """The checks of `config.quality` on the cleaned rows `staged`, and the
+    quarantine (P5-13). Returns (the rows to write to staging, the results in
+    declared order then the `quarantine` result, the rows set aside or None).
+
+    The checks of severity `quarantine` run first, on every cleaned row, with the
+    predicate that sets their failing rows aside (`Engine.split_failing`: the one
+    `run_checks` counts). The other checks (`unique`, `row_count`, `error`/`warn`
+    row checks) run on the rows kept: the file's constraints are those of what
+    reaches staging. A `quarantine` check that cannot run is blocking (its rows
+    could not be set aside): nothing is separated, the results record it.
+    `converted`: the rows set aside for an unconvertible value."""
+    checks = list(config.quality.checks) if config.quality is not None else []
+    by_check = [i for i, check in enumerate(checks) if check.severity == "quarantine"]
+    results: dict[int, CheckResult] = {}
+    kept, by_checks, n_by_checks = staged, None, 0
+    if by_check:
+        selected = [checks[i] for i in by_check]
+        found = _closed(
+            engine, partition, staging_target, lambda: engine.run_checks(staged, selected)
+        )
+        results.update(zip(by_check, found, strict=True))
+        if not any(r.status == ERROR for r in found):
+            kept, by_checks = _closed(
+                engine, partition, staging_target, lambda: engine.split_failing(staged, selected)
+            )
+            n_by_checks = _closed(
+                engine, partition, staging_target, lambda: engine.count(by_checks)
+            )
+    others = [i for i in range(len(checks)) if i not in results]
+    if others:
+        selected = [checks[i] for i in others]
+        found = _closed(
+            engine, partition, staging_target, lambda: engine.run_checks(kept, selected)
+        )
+        results.update(zip(others, found, strict=True))
+    ordered = [results[i] for i in sorted(results)]
+    if config.quarantine is None:
+        return kept, ordered, None
+
+    n_converted = _closed(engine, partition, staging_target, lambda: engine.count(converted))
+    total = _closed(engine, partition, staging_target, lambda: engine.count(staged)) + n_converted
+    ordered.append(
+        quarantine_result(
+            config.quarantine.max_ratio,
+            total=total,
+            unconvertible=n_converted,
+            by_checks=n_by_checks,
+        )
+    )
+    frames = [f for f, n in ((converted, n_converted), (by_checks, n_by_checks)) if n]
+    rejected = (
+        _closed(engine, partition, staging_target, lambda: engine.union(frames)) if frames else None
+    )
+    return kept, ordered, rejected
+
+
 def _record_results(
     engine: Engine,
     config: SourceConfig,
@@ -238,6 +328,8 @@ def _record_results(
     for result in results:
         if result.status == WARN:
             log.warning("quality warning on %s: %s: %s", source_file, result.name, result.message)
+        elif result.status == QUARANTINE:
+            log.warning("quarantine on %s: %s: %s", source_file, result.name, result.message)
         elif result.status == ERROR and not result.blocking:
             log.error(
                 "quality check %s could not run on %s (severity warn, staging still written): %s",
@@ -281,21 +373,26 @@ def _record_results(
 
 
 def _forget_results(engine: Engine, config: SourceConfig, partition: dict) -> None:
-    """Remove the results this attempt recorded when its staging write
-    failed (C-6): no `pass` left without staging data. Best effort: the
-    staging write error is the one that matters."""
-    try:
-        engine.delete_partition(
-            config.quality_zone_target,
-            run_id=partition["run_id"],
-            source_file=partition["source_file"],
-        )
-    except Exception as exc:  # noqa: BLE001
-        log.error(
-            "%s: staging write failed and its quality results could not be removed: %s",
-            partition["source_file"],
-            short_error(exc),
-        )
+    """Remove the results (and, P5-13, the quarantined rows) this attempt
+    recorded when its staging write failed (C-6): no `pass` left without
+    staging data. Best effort: the staging write error is the one that matters."""
+    for target, what in (
+        (config.quality_zone_target, "quality results"),
+        (config.quarantine_target, "quarantined rows"),
+    ):
+        if target is None:
+            continue
+        try:
+            engine.delete_partition(
+                target, run_id=partition["run_id"], source_file=partition["source_file"]
+            )
+        except Exception as exc:  # noqa: BLE001
+            log.error(
+                "%s: staging write failed and its %s could not be removed: %s",
+                partition["source_file"],
+                what,
+                short_error(exc),
+            )
 
 
 def final_exit_code(
@@ -405,6 +502,12 @@ def _record_drift_failure(
         engine.delete_partition(
             target, run_id=partition["run_id"], source_file=partition["source_file"]
         )
+        if config.quarantine_target is not None:
+            engine.delete_partition(
+                config.quarantine_target,
+                run_id=partition["run_id"],
+                source_file=partition["source_file"],
+            )
         engine.write_results(results, target, source_name=config.source.name, **partition)
     except Exception as exc:  # noqa: BLE001 - the drift message stays the file's error
         notes.append(f"drift not recorded: {short_error(exc)}")
@@ -532,10 +635,12 @@ def run(
                     },
                     default_config=id(config) in default_configs,
                 )
+                # P5-13: with a `quarantine` section the read flags the values that do not convert.
+                flags = {"flag_conversions": True} if config.quarantine is not None else {}
                 content = (
-                    engine.read(file_path, config)
+                    engine.read(file_path, config, **flags)
                     if plan is None
-                    else engine.read(file_path, config, plan)
+                    else engine.read(file_path, config, plan, **flags)
                 )
                 # C-5: a row left `processed` by a previous attempt must not
                 # stay so while its partitions are being replaced.

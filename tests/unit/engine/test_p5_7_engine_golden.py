@@ -339,3 +339,283 @@ def test_p5_9_accepted_drift_is_read_by_name_and_extra_is_dropped(drift_outcomes
             "not_null(id)",
             "schema_drift(added)",
         ]
+
+
+# ---------------------------------------------------------------------------
+# P5-13 : quarantaine des lignes non conformes. Une source par cas, les mêmes
+# fichiers lus par les deux moteurs : mêmes partitions (quarantine/ comprise),
+# mêmes schémas physiques, mêmes lignes écartées avec leurs raisons, même code.
+# ---------------------------------------------------------------------------
+
+QUARANTINE_STORAGE = {
+    "format": "parquet",
+    "mode": "overwrite",
+    "raw_path": "raw/",
+    "staging_path": "staging/",
+}
+ORDER_COLUMNS = {
+    "order_id": "int",
+    "customer": "string",
+    "amount": "double",
+    "order_date": "date",
+    "at": "timestamp",
+}
+ORDER_CHECKS = [
+    {"type": "not_null", "column": "order_id", "severity": "quarantine"},
+    {"type": "range", "column": "amount", "min": 0, "severity": "quarantine"},
+    {"type": "unique", "columns": ["order_id"], "severity": "warn"},
+    {"type": "row_count", "min": 1},
+]
+ORDER_HEADER = "order_id,customer,amount,order_date,at\n"
+
+
+def _order(i: int, amount: str = "10.5") -> str:
+    return f"{i},c{i},{amount},2026-11-01,2026-11-01 10:00:00\n"
+
+
+def _quarantine_source(
+    name: str, columns: dict, checks=None, ratio: float = 0.05, options: dict | None = None
+) -> dict:
+    raw = {
+        "source": {"name": name, "format": "csv", "patterns": [f"{name}_*.csv"]},
+        "reader": {
+            "options": {"header": True, "enforceSchema": False, **(options or {})},
+            "columns_type": columns,
+        },
+        "storage": dict(QUARANTINE_STORAGE),
+        "quarantine": {"max_ratio": ratio},
+    }
+    if checks is not None:
+        raw["quality"] = {"checks": checks}
+    return raw
+
+
+# nom -> (source, contenu du fichier)
+QUARANTINE_OK = {
+    # Le critère d'acceptation : 100 lignes dont 3 fautives (un montant, une date, un identifiant).
+    "qbasic": (
+        _quarantine_source("qbasic", ORDER_COLUMNS, ORDER_CHECKS),
+        ORDER_HEADER
+        + "".join(_order(i) for i in range(1, 98))
+        + '98,c98,"12,5",2026-11-01,2026-11-01 10:00:00\n'
+        + "99,c99,10.5,2026-13-45,2026-11-01 10:00:00\n"
+        + ",c100,10.5,2026-11-01,2026-11-01 10:00:00\n",
+    ),
+    # Rien n'est lu comme nul en silence : ni la ligne dont toutes les colonnes
+    # deviennent nulles (que le nettoyage retirerait comme vide), ni deux textes
+    # différents qui deviennent la même ligne nulle (que le nettoyage fusionnerait).
+    "qgarbage": (
+        _quarantine_source("qgarbage", {"a": "int", "b": "double"}, ratio=0.5),
+        "a,b\n1,1.5\nx,y\nz,w\n2,2.5\n,\n",
+    ),
+    # unique et row_count jugent les lignes gardées ; le montant négatif est écarté.
+    "qchecks": (
+        _quarantine_source("qchecks", ORDER_COLUMNS, ORDER_CHECKS, ratio=0.5),
+        ORDER_HEADER + _order(1) + _order(1, "-5") + _order(2, "3") + _order(3, "-0.5"),
+    ),
+    "qclean": (
+        _quarantine_source("qclean", ORDER_COLUMNS, ORDER_CHECKS),
+        ORDER_HEADER + _order(1) + _order(2),
+    ),
+    # Texte d'une ligne écartée par un contrôle : celui de la valeur lue (même forme chez les deux).
+    "qtext": (
+        _quarantine_source("qtext", ORDER_COLUMNS, ORDER_CHECKS, ratio=0.8),
+        ORDER_HEADER
+        + ",c1,12.5,2026-11-01,2026-11-01 10:00:00.123\n"
+        + ",c2,1e3,2026-11-02,2026-11-01T10:00:00+02:00\n"
+        + ",c3,7,2026-11-03,\n"
+        + _order(9),
+    ),
+    # 3 lignes sur 10 : exactement max_ratio, pas au-dessus.
+    "qedge": (
+        _quarantine_source("qedge", ORDER_COLUMNS, ORDER_CHECKS, ratio=0.3),
+        ORDER_HEADER
+        + "".join(_order(i) for i in range(1, 8))
+        + "".join(_order(i, "-1") for i in range(8, 11)),
+    ),
+}
+QUARANTINE_OVER = {
+    # 4 lignes sur 10, seuil 0,3 : le fichier échoue (code 6), rien en staging.
+    "qover": (
+        _quarantine_source("qover", ORDER_COLUMNS, ORDER_CHECKS, ratio=0.3),
+        ORDER_HEADER
+        + "".join(_order(i) for i in range(1, 7))
+        + "".join(_order(i, "-1") for i in range(7, 11)),
+    ),
+}
+
+
+def _run_quarantine(tmp_path_factory, spark_utc, cases: dict, name: str):
+    base = tmp_path_factory.mktemp(name)
+    for engine in ("spark", "polars"):
+        sources = base / engine / "config" / "sources"
+        sources.mkdir(parents=True)
+        for case, (raw, _) in cases.items():
+            data = raw if engine == "spark" else _polars_config(raw)
+            (sources / f"{case}.yaml").write_text(yaml.safe_dump(data, sort_keys=False))
+    data_dir = base / "data"
+    data_dir.mkdir()
+    rows = []
+    for index, (case, (_, text)) in enumerate(cases.items(), 200):
+        (data_dir / f"{case}_1.csv").write_text(text)
+        rows.append({"id": index, "file_path": str(data_dir / f"{case}_1.csv")})
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setattr(read_files_job, "start_parent_watchdog", lambda: None)
+        monkeypatch.setattr(read_files_job, "get_spark_session", lambda name: spark_utc)
+        monkeypatch.setattr(SparkEngine, "close", lambda self: None)
+        spark = _run(read_files_job, monkeypatch, base, "spark", rows)
+        polars = _run(polars_job, monkeypatch, base, "polars", rows)
+    return base, {row["id"]: case for row, case in zip(rows, cases, strict=True)}, spark, polars
+
+
+@pytest.fixture(scope="module")
+def quarantine_ok(tmp_path_factory, spark_utc):
+    return _run_quarantine(tmp_path_factory, spark_utc, QUARANTINE_OK, "golden_quarantine_ok")
+
+
+@pytest.fixture(scope="module")
+def quarantine_over(tmp_path_factory, spark_utc):
+    return _run_quarantine(tmp_path_factory, spark_utc, QUARANTINE_OVER, "golden_quarantine_over")
+
+
+def _table(base: Path, engine: str, zone: str, case: str) -> list[dict]:
+    lake = base / engine / "lake"
+    files = [f for f in lake.rglob("*.parquet") if f"{zone}/{case}/" in str(f)]
+    return [row for f in sorted(files) for row in pq.read_table(f).to_pylist()]
+
+
+def test_p5_13_both_engines_exit_0_when_every_file_is_under_the_threshold(quarantine_ok):
+    _, cases, (spark_code, spark_calls), (polars_code, polars_calls) = quarantine_ok
+    assert spark_code == polars_code == 0
+    spark, polars = _final(spark_calls), _final(polars_calls)
+    assert spark == polars
+    assert {status for status, _ in polars.values()} == {"processed"}
+    assert len(polars) == len(QUARANTINE_OK)
+
+
+def test_p5_13_both_engines_write_the_same_lake(quarantine_ok):
+    base = quarantine_ok[0]
+    spark, polars = _partitions(base / "spark" / "lake"), _partitions(base / "polars" / "lake")
+    assert sorted(spark) == sorted(polars)
+    assert "quarantine" in {p.split("/")[0] for p in polars}
+    for partition, spark_files in spark.items():
+        assert _rows(polars[partition]) == _rows(spark_files), partition
+        assert {_physical(f) for f in polars[partition]} == {_physical(f) for f in spark_files}
+
+
+def test_p5_13_100_rows_with_3_faulty_give_97_in_staging_and_3_quarantined(quarantine_ok):
+    base = quarantine_ok[0]
+    for engine in ("spark", "polars"):
+        assert len(_table(base, engine, "raw", "qbasic")) == 100  # raw : toutes les lignes
+        assert len(_table(base, engine, "staging", "qbasic")) == 97
+        quarantined = {
+            r["quarantine_reasons"][0]: r for r in _table(base, engine, "quarantine", "qbasic")
+        }
+        assert sorted(quarantined) == [
+            "conversion: amount='12,5' vers double",
+            "conversion: order_date='2026-13-45' vers date",
+            "not_null(order_id)",
+        ]
+        by_amount = quarantined["conversion: amount='12,5' vers double"]
+        assert (by_amount["order_id"], by_amount["amount"], by_amount["order_date"]) == (
+            "98",
+            "12,5",  # le texte d'origine, pas la valeur nulle du staging
+            "2026-11-01",
+        )
+        assert quarantined["not_null(order_id)"]["order_id"] is None
+        assert quarantined["not_null(order_id)"]["customer"] == "c100"
+        # Le nombre de lignes écartées est dans les résultats qualité.
+        results = {r["check_name"]: r for r in _table(base, engine, "quality", "qbasic")}
+        assert (results["quarantine"]["status"], results["quarantine"]["failed_rows"]) == (
+            "quarantine",
+            3,
+        )
+        assert results["quarantine"]["checked_rows"] == 100
+        assert results["not_null(order_id)"]["status"] == "quarantine"
+        assert results["not_null(order_id)"]["failed_rows"] == 1
+
+
+def test_p5_13_a_row_turned_all_null_or_merged_as_duplicate_is_quarantined(quarantine_ok):
+    base = quarantine_ok[0]
+    for engine in ("spark", "polars"):
+        quarantined = _table(base, engine, "quarantine", "qgarbage")
+        assert sorted((r["a"], r["b"]) for r in quarantined) == [("x", "y"), ("z", "w")]
+        assert {tuple(r["quarantine_reasons"]) for r in quarantined} == {
+            ("conversion: a='x' vers int", "conversion: b='y' vers double"),
+            ("conversion: a='z' vers int", "conversion: b='w' vers double"),
+        }
+        # La ligne vide (",") reste retirée comme avant ; seules 2 lignes entrent en staging.
+        assert sorted(r["a"] for r in _table(base, engine, "staging", "qgarbage")) == [1, 2]
+
+
+def test_p5_13_other_checks_judge_the_rows_kept(quarantine_ok):
+    base = quarantine_ok[0]
+    for engine in ("spark", "polars"):
+        assert sorted(r["order_id"] for r in _table(base, engine, "staging", "qchecks")) == [1, 2]
+        quarantined = _table(base, engine, "quarantine", "qchecks")
+        assert [(r["order_id"], r["amount"], r["quarantine_reasons"]) for r in quarantined] == [
+            ("1", "-5.0", ["range(amount)"]),
+            ("3", "-0.5", ["range(amount)"]),
+        ]
+        results = {r["check_name"]: r for r in _table(base, engine, "quality", "qchecks")}
+        assert results["range(amount)"]["status"] == "quarantine"
+        assert results["unique(order_id)"]["status"] == "pass"  # la ligne en double est écartée
+        assert results["row_count"]["checked_rows"] == 2
+
+
+def test_p5_13_a_clean_file_writes_no_quarantine(quarantine_ok):
+    base = quarantine_ok[0]
+    for engine in ("spark", "polars"):
+        assert _table(base, engine, "quarantine", "qclean") == []
+        result = {r["check_name"]: r for r in _table(base, engine, "quality", "qclean")}
+        assert (result["quarantine"]["status"], result["quarantine"]["failed_rows"]) == ("pass", 0)
+
+
+def test_p5_13_rejected_rows_by_a_check_are_written_as_text_both_engines(quarantine_ok):
+    base = quarantine_ok[0]
+    for engine in ("spark", "polars"):
+        rows = _table(base, engine, "quarantine", "qtext")
+        assert sorted(
+            (r["customer"], r["amount"], r["order_date"], r["at"], tuple(r["quarantine_reasons"]))
+            for r in rows
+        ) == [
+            ("c1", "12.5", "2026-11-01", "2026-11-01 10:00:00.123", ("not_null(order_id)",)),
+            ("c2", "1000.0", "2026-11-02", "2026-11-01 08:00:00", ("not_null(order_id)",)),
+            ("c3", "7.0", "2026-11-03", None, ("not_null(order_id)",)),
+        ]
+
+
+def test_p5_13_exactly_max_ratio_is_not_above_it(quarantine_ok):
+    base = quarantine_ok[0]
+    for engine in ("spark", "polars"):
+        assert len(_table(base, engine, "staging", "qedge")) == 7
+        assert len(_table(base, engine, "quarantine", "qedge")) == 3
+
+
+def test_p5_13_above_max_ratio_the_file_fails_with_code_6_and_empty_staging(quarantine_over):
+    base, cases, (spark_code, spark_calls), (polars_code, polars_calls) = quarantine_over
+    assert spark_code == polars_code == 6
+    spark, polars = _final(spark_calls), _final(polars_calls)
+    assert spark == polars
+    ((status, message),) = polars.values()
+    assert status == "failed"
+    assert message == (
+        "quality checks failed: quarantine: 4 of 10 rows (40.0%) to quarantine, above "
+        "quarantine.max_ratio 0.3: 0 unconvertible, 4 by quality checks; the file is rejected"
+    )
+    for engine in ("spark", "polars"):
+        assert len(_table(base, engine, "raw", "qover")) == 10  # raw : la trace du fichier reçu
+        assert _table(base, engine, "staging", "qover") == []
+        assert _table(base, engine, "quarantine", "qover") == []
+        results = {r["check_name"]: r for r in _table(base, engine, "quality", "qover")}
+        assert (results["quarantine"]["status"], results["quarantine"]["failed_rows"]) == (
+            "fail",
+            4,
+        )
+    spark_lake, polars_lake = (
+        _partitions(base / "spark" / "lake"),
+        _partitions(base / "polars" / "lake"),
+    )
+    assert sorted(spark_lake) == sorted(polars_lake)
+    for partition, files in spark_lake.items():
+        assert _rows(polars_lake[partition]) == _rows(files), partition

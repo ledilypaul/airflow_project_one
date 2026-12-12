@@ -56,21 +56,12 @@ def test_p5_13_default_ratio_and_targets():
     assert config.quarantine.max_ratio == 0.05
     assert QUARANTINE_ZONE == "quarantine"
     assert config.quarantine_target == "quarantine/orders"
-    assert config.quarantine_zone_target == "quarantine/orders"
 
 
 def test_p5_13_without_section_nothing_changes():
     config = SourceConfig.model_validate(_config(columns_type=TYPED))
     assert config.quarantine is None
-    assert config.quarantine_target is None
-    # La partition d'une ancienne quarantaine est retirée même sans section.
-    assert config.quarantine_zone_target == "quarantine/orders"
-
-
-def test_p5_13_no_staging_means_no_quarantine_zone():
-    raw = _config(columns_type=TYPED)
-    raw["storage"].pop("staging_path")
-    assert SourceConfig.model_validate(raw).quarantine_zone_target is None
+    assert config.quarantine_target is None  # le job ne touche pas à quarantine/
 
 
 @pytest.mark.parametrize("ratio", [0, 0.0, 1, 1.0, 0.5, 1e-9])

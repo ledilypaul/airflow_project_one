@@ -40,6 +40,8 @@ def lake(monkeypatch, tmp_path):
 
 def _mock_reader(side_effects=None):
     reader = MagicMock()
+    # P5-13: a MagicMock config would pass for one with a `quarantine` section.
+    reader.get_config.return_value = MagicMock(quarantine=None)
     if side_effects:
         reader.read_file.side_effect = side_effects
     else:
@@ -533,7 +535,10 @@ def test_p2_2_status_reset_before_write(lake):
 def test_p2_2_config_resolved_once_and_reused_for_read_and_write(lake):
     """C-8: one `get_config` per file; the same config is read with and written with."""
     reader = _mock_reader()
-    configs = [MagicMock(name="orders_config"), MagicMock(name="imdb_config")]
+    configs = [
+        MagicMock(name="orders_config", quarantine=None),
+        MagicMock(name="imdb_config", quarantine=None),
+    ]
     reader.get_config.side_effect = configs
 
     _run_main(SAMPLE_FILES, reader, MagicMock())

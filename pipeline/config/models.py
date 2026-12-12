@@ -450,18 +450,9 @@ class SourceConfig(_StrictModel):
     @property
     def quarantine_target(self) -> str | None:
         """Table des lignes écartées (`quarantine/<table>`), relative à LAKE_ROOT ;
-        None sans section `quarantine`."""
+        None sans section `quarantine` (le job n'y touche alors pas : une source
+        qui n'a pas la section se comporte comme avant P5-13)."""
         if self.quarantine is None:
-            return None
-        return self.quarantine_zone_target
-
-    @property
-    def quarantine_zone_target(self) -> str | None:
-        """`quarantine/<table>` dès que la source a une zone staging, section
-        `quarantine` ou non : le job y supprime la partition du (run, fichier)
-        avant chaque écriture, comme pour `quality/` : une source qui a perdu sa
-        section ne garde pas d'anciennes lignes écartées. None sans staging."""
-        if self.staging_target is None:
             return None
         return f"{QUARANTINE_ZONE}/{self.table}"
 

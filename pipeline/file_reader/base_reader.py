@@ -47,10 +47,20 @@ class BaseFileReader:
         """
         return self.registry.match(file_path)
 
-    def read_file(self, file_path: str, config: SourceConfig | None = None) -> DataFrame:
+    def read_file(
+        self,
+        file_path: str,
+        config: SourceConfig | None = None,
+        *,
+        flag_conversions: bool = False,
+    ) -> DataFrame:
         """Lit `file_path` avec `config`, ou avec sa config résolue ici si
         `config` est absent. Le job Spark résout la config une seule fois
-        et la passe : la même sert à la lecture et à l'écriture (P2-2 / C-8)."""
+        et la passe : la même sert à la lecture et à l'écriture (P2-2 / C-8).
+
+        `flag_conversions` (P5-13) : un csv/txt avec `columns_type` est lu avec les
+        colonnes `quarantine_reasons` et `quarantine_source` ; les autres sources
+        sont lues comme d'habitude (aucune valeur n'y échoue à la conversion)."""
         if config is None:
             config = self.get_config(file_path)
         if config.engine != "spark":
@@ -62,4 +72,11 @@ class BaseFileReader:
             )
         log.info("%s: source %r (format %s)", file_path, config.source.name, config.source.format)
         reader_instance = ReaderFactory.get_reader(config.source.format, self.spark)
-        return reader_instance.read(normalize_spark_path(file_path), config)
+        path = normalize_spark_path(file_path)
+        if (
+            flag_conversions
+            and config.reader.columns_type
+            and hasattr(reader_instance, "read_flagged")
+        ):
+            return reader_instance.read_flagged(path, config)
+        return reader_instance.read(path, config)

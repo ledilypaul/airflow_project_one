@@ -7,7 +7,8 @@ from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 
 from pipeline.config import SourceConfig, SourceRegistry
-from pipeline.config.quality import QualityCheck
+from pipeline.config.quality import QUARANTINE_COLUMNS, QUARANTINE_REASONS_COLUMN, QualityCheck
+from pipeline.engine.spark import quarantine
 from pipeline.engine.spark.types import get_spark_type
 from pipeline.file_reader.base_reader import BaseFileReader
 from pipeline.processor.base_processor import BaseProcessor
@@ -42,19 +43,32 @@ class SparkEngine:
     def observe_schema(self, path: str, config: SourceConfig) -> Schema | None:
         return observe_file(path, config)
 
-    def read(self, path: str, config: SourceConfig, plan: ReadPlan | None = None) -> DataFrame:
+    def read(
+        self,
+        path: str,
+        config: SourceConfig,
+        plan: ReadPlan | None = None,
+        *,
+        flag_conversions: bool = False,
+    ) -> DataFrame:
+        flags = {"flag_conversions": True} if flag_conversions else {}  # else: the call as before
         if plan is None:
-            return self.reader.read_file(path, config=config)
-        missing = dict(plan.missing)
-        frame = self.reader.read_file(path, config=plan.config_for_read(config))
-        return frame.select(
-            *(
-                F.lit(None).cast(get_spark_type(missing[name])).alias(name)
-                if name in missing
-                else F.col("`" + name.replace("`", "``") + "`")
-                for name in plan.select
+            frame = self.reader.read_file(path, config=config, **flags)
+        else:
+            missing = dict(plan.missing)
+            frame = self.reader.read_file(path, config=plan.config_for_read(config), **flags)
+            frame = frame.select(
+                *(
+                    F.lit(None).cast(get_spark_type(missing[name])).alias(name)
+                    if name in missing
+                    else quarantine.quoted(name)
+                    for name in plan.select
+                ),
+                *(quarantine.quoted(c) for c in QUARANTINE_COLUMNS if c in frame.columns),
             )
-        )
+        if flag_conversions and QUARANTINE_REASONS_COLUMN not in frame.columns:
+            frame = quarantine.no_flags(frame)
+        return frame
 
     def persist(self, frame: DataFrame) -> DataFrame:
         return frame.persist()
@@ -76,11 +90,30 @@ class SparkEngine:
     def run_checks(self, frame: DataFrame, checks: Sequence[QualityCheck]) -> list[CheckResult]:
         return run_quality_checks(frame, checks)
 
+    def declared_columns(self, frame: DataFrame) -> DataFrame:
+        return quarantine.declared_columns(frame)
+
+    def split_unconvertible(self, frame: DataFrame) -> tuple[DataFrame, DataFrame]:
+        return quarantine.split_unconvertible(frame)
+
+    def split_failing(
+        self, frame: DataFrame, checks: Sequence[QualityCheck]
+    ) -> tuple[DataFrame, DataFrame]:
+        return quarantine.split_failing(frame, checks)
+
+    def union(self, frames: Sequence[DataFrame]) -> DataFrame:
+        return quarantine.union(frames)
+
+    def count(self, frame: DataFrame) -> int:
+        return quarantine.count(frame)
+
     def location(self, target: str) -> str:
         return self.writer.location(target)
 
     def write_lake(self, frame: DataFrame, target: str, **partition) -> int:
         return self.writer.write(frame, target, **partition)
+
+    write_quarantine = write_lake
 
     def write_results(
         self, results: Sequence[CheckResult], target: str, *, source_name: str, **partition

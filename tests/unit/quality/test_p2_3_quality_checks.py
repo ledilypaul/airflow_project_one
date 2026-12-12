@@ -289,8 +289,8 @@ def test_p2_3_unexpected_exception_in_any_check_construction_is_contained(spark,
             raise RuntimeError("first line\n" + "trace " * 500)
         return original(data, check)
 
-    original = engine._failing_row_condition
-    monkeypatch.setattr(engine, "_failing_row_condition", _boom)
+    original = engine.failing_row_condition
+    monkeypatch.setattr(engine, "failing_row_condition", _boom)
     regex, not_null = _run(
         df,
         {"type": "regex", "column": "code", "pattern": "a"},

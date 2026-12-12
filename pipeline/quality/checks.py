@@ -108,6 +108,7 @@ __all__ = [
     "results_dataframe",
     "run_quality_checks",
     "short_error",
+    "failing_row_condition",
 ]
 
 
@@ -136,7 +137,7 @@ def run_quality_checks(data: DataFrame, checks: Sequence[QualityCheck]) -> list[
     """
     return evaluate_checks(
         checks,
-        condition=lambda check: _failing_row_condition(data, check),
+        condition=lambda check: failing_row_condition(data, check),
         key=lambda name: _column(data, name),
         aggregate=lambda conditions, errors: _aggregate(data, conditions, errors),
         duplicated_rows=lambda keys: _duplicated_rows(data, keys),
@@ -163,9 +164,10 @@ def _column(data: DataFrame, name: str) -> Column:
     return F.col("`" + name.replace("`", "``") + "`")
 
 
-def _failing_row_condition(data: DataFrame, check: QualityCheck) -> Column:
+def failing_row_condition(data: DataFrame, check: QualityCheck) -> Column:
     """Condition vraie pour une ligne en échec (jamais vraie sur un null,
-    sauf pour not_null)."""
+    sauf pour not_null). Une seule définition (P5-13) : l'agrégation des
+    contrôles et la séparation des lignes de la quarantaine l'utilisent."""
     column = _column(data, check.column)
     if isinstance(check, NotNullCheck):
         return column.isNull()
