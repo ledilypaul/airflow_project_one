@@ -289,6 +289,26 @@ class QualitySection(BaseModel):
     checks: list[QualityCheck] = Field(min_length=1)
 
 
+class SchemaDriftCheck(_Check):
+    """Ligne de `quality/<table>` pour une dérive de schéma (P5-9). Produite
+    par le job, jamais déclarée : hors de `QualityCheck`, donc refusée dans le
+    YAML. `severity` `error` pour la politique `fail`, `warn` sinon ; la
+    politique appliquée est dans `check_definition`."""
+
+    type: Literal["schema_drift"] = "schema_drift"
+    kind: Literal["added", "removed", "reordered", "type_change"]
+    policy: Literal["ignore", "warn", "fail"]
+    columns: list[str]
+
+    @property
+    def check_name(self) -> str:
+        return f"schema_drift({self.kind})"
+
+    @property
+    def check_columns(self) -> tuple[str, ...]:
+        return tuple(self.columns)
+
+
 def python_regex_problem(pattern: str) -> str | None:
     """Message d'erreur si `pattern` sort du sous-ensemble commun à Python et
     Java vérifiable sans JVM, None sinon (voir le docstring du module)."""

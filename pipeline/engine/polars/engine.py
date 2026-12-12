@@ -11,8 +11,12 @@ from pipeline.config.quality import QualityCheck
 from pipeline.engine.polars.clean import clean_for_staging
 from pipeline.engine.polars.quality import polars_regex_problems, run_quality_checks
 from pipeline.engine.polars.reader import read_file
+from pipeline.engine.polars.types import polars_type
 from pipeline.engine.polars.writer import PolarsLakeWriter
 from pipeline.quality.results import RESULTS_SCHEMA, CheckResult, result_rows
+from pipeline.schema.drift import ReadPlan
+from pipeline.schema.model import Schema
+from pipeline.schema.observe import observe_file
 
 
 class PolarsEngine:
@@ -29,8 +33,19 @@ class PolarsEngine:
     def get_config(self, path: str) -> SourceConfig:
         return self.registry.match(path)
 
-    def read(self, path: str, config: SourceConfig) -> pl.LazyFrame:
-        return read_file(path, config)
+    def observe_schema(self, path: str, config: SourceConfig) -> Schema | None:
+        return observe_file(path, config)
+
+    def read(self, path: str, config: SourceConfig, plan: ReadPlan | None = None) -> pl.LazyFrame:
+        if plan is None:
+            return read_file(path, config)
+        missing = dict(plan.missing)
+        return read_file(path, plan.config_for_read(config)).select(
+            pl.lit(None, polars_type(missing[name])).alias(name)
+            if name in missing
+            else pl.col(name)
+            for name in plan.select
+        )
 
     def persist(self, frame: pl.LazyFrame) -> pl.LazyFrame:
         # Lu une fois pour raw, staging et les contrôles.

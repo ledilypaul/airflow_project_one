@@ -145,9 +145,14 @@ def test_p5_8_exit_codes_have_one_definition():
     from utils.failure_alert import JOB_EXIT_CODES
     from utils.read_files_operator import NO_RETRY_EXIT_CODES
 
-    assert set(NO_RETRY_EXIT_CODES) == set(exit_codes.NO_RETRY) == {2, 3, 5, 6}
+    assert set(NO_RETRY_EXIT_CODES) == set(exit_codes.NO_RETRY) == {2, 3, 5, 6, 7}
     assert JOB_EXIT_CODES is exit_codes.MEANINGS
-    for name in ("EXIT_FILES_FAILED", "EXIT_PARENT_GONE", "EXIT_QUALITY_FAILED"):
+    for name in (
+        "EXIT_FILES_FAILED",
+        "EXIT_PARENT_GONE",
+        "EXIT_QUALITY_FAILED",
+        "EXIT_SCHEMA_DRIFT",
+    ):
         assert getattr(ingest, name) == getattr(exit_codes, name)
 
 

@@ -185,7 +185,7 @@ class ReadFilesSparkSubmitOperator(SparkSubmitOperator):
     """SparkSubmitOperator that never retries a deterministic failure of
     read_files_job (P2-6).
 
-    When spark-submit exits with one of `NO_RETRY_EXIT_CODES` (2, 3, 5, 6),
+    When spark-submit exits with one of `NO_RETRY_EXIT_CODES` (2, 3, 5, 6, 7),
     the hook's `AirflowException` becomes an `AirflowFailException`, which
     the Task SDK fails without retry; its message names the code and keeps
     the hook's (masked command, log tail). Any other failure (exit 1 or 4,

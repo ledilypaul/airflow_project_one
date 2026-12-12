@@ -16,6 +16,9 @@ CREATE TABLE IF NOT EXISTS file_list (
 -- les lignes d'avant P5-3 gardent `source_name = ''` (aucune source).
 ALTER TABLE file_list ADD COLUMN IF NOT EXISTS error_message TEXT;
 ALTER TABLE file_list ADD COLUMN IF NOT EXISTS source_name VARCHAR(100) NOT NULL DEFAULT '';
+-- P5-9 : schéma observé du fichier (colonnes et types), écrit quand il est `processed` ;
+-- la référence de la dérive de schéma pour une source sans `columns_type`.
+ALTER TABLE file_list ADD COLUMN IF NOT EXISTS observed_schema JSONB;
 
 -- Unicité sur (file_path, dag_run_id, source_name), pas sur file_path seul : le
 -- même fichier source est légitimement re-listé à chaque exécution du DAG

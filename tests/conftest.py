@@ -40,3 +40,18 @@ for _name in [k for k in os.environ if k.startswith(("OPENLINEAGE_", "AIRFLOW__O
 # The hook lineage collector limit the Makefile raises for Airflow: the
 # suite tests the default.
 os.environ.pop("AIRFLOW__LINEAGE__MAX_ASSETS_PER_COLLECTOR", None)
+
+
+import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True, scope="session")
+def schema_memory_without_database():
+    """P5-9: the job reads and writes `file_list.observed_schema`. The suite has
+    no Postgres: by default there is no reference schema and nothing is saved.
+    Session scope, so that module-scoped fixtures running a job are covered; a
+    test of the drift against a previous file replaces both (monkeypatch)."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("pipeline.jobs.ingest.load_reference_schema", lambda *a, **k: None)
+        patch.setattr("pipeline.jobs.ingest.save_observed_schema", lambda *a, **k: None)
+        yield

@@ -127,8 +127,9 @@ def test_p3_3_job_exit_codes_match_the_job_and_the_dag():
             job.EXIT_PARENT_GONE,
             job.EXIT_INVALID_CONFIG,
             job.EXIT_QUALITY_FAILED,
+            job.EXIT_SCHEMA_DRIFT,
         }
-        == {1, 2, 3, 4, 5, 6}
+        == {1, 2, 3, 4, 5, 6, 7}
     )
     assert set(NO_RETRY_EXIT_CODES) <= set(JOB_EXIT_CODES)
 

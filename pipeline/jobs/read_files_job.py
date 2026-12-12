@@ -62,7 +62,7 @@ project's venv (e.g. `ENV=prod` on YARN/Kubernetes where the interpreter
 isn't the one `uv sync` installed into): `pipeline.*` / `utils.*` won't be on
 sys.path in that case, so the fallback below adds the project root itself.
 
-Exit codes (the ingest__<source> DAGs do not retry 2, 3, 5 and 6, see P2-6):
+Exit codes (the ingest__<source> DAGs do not retry 2, 3, 5, 6 and 7, see P2-6, P5-9):
     0 = every file processed;
     1 = at least one file failed (its row is `failed`, with the error) for
         a reason a retry may change: read or write error, quality engine
@@ -86,12 +86,19 @@ Exit codes (the ingest__<source> DAGs do not retry 2, 3, 5 and 6, see P2-6):
         severity `error`), their results recorded and the file's staging
         partition removed (P2-6). The other files may be `processed`.
         Deterministic: the same data fails the same checks, so a retry
-        would only rewrite the same partitions.
+        would only rewrite the same partitions;
+    7 = (P5-9) at least one file failed on a blocking schema drift (its
+        columns or types differ from the expected schema, per the source's
+        `schema_drift` policy), and every other failed file failed only on
+        blocking quality checks. The drifting file is not read nor written
+        (its drift is recorded in `quality/<table>`). Deterministic: fix the
+        config or the file, then Clear the read task.
 
 Priority, for the final code of a run that reached the files: 0 when no
-file failed; otherwise 6 when every failed file is a deterministic quality
-failure; otherwise 1. 1 wins over 6 as soon as one failure is of another
-kind: a retry must stay possible for that file.
+file failed; otherwise, when every failed file is a deterministic failure
+(quality or drift), 7 if one of them is a drift and 6 otherwise (D4: the
+config has to change first); otherwise 1. 1 wins over 6 and 7 as soon as
+one failure is of another kind: a retry must stay possible for that file.
 
 Checks run in this order, cheapest and most fundamental first: the run id
 (2, no I/O), then its rows (3: without rows there is nothing to process nor
@@ -123,6 +130,7 @@ try:
         EXIT_NO_ROWS,
         EXIT_PARENT_GONE,
         EXIT_QUALITY_FAILED,
+        EXIT_SCHEMA_DRIFT,
         final_exit_code,
         parse_args,
         run,
@@ -143,6 +151,7 @@ except ModuleNotFoundError:
         EXIT_NO_ROWS,
         EXIT_PARENT_GONE,
         EXIT_QUALITY_FAILED,
+        EXIT_SCHEMA_DRIFT,
         final_exit_code,
         parse_args,
         run,
@@ -158,6 +167,7 @@ __all__ = [
     "EXIT_NO_ROWS",
     "EXIT_PARENT_GONE",
     "EXIT_QUALITY_FAILED",
+    "EXIT_SCHEMA_DRIFT",
     "final_exit_code",
     "main",
     "parse_args",

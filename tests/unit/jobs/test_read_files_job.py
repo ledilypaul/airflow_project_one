@@ -495,7 +495,12 @@ def test_p2_2_writes_each_file_read_with_its_config_run_id_and_file_name(lake):
     assert data is reader.read_file.return_value
     assert config is reader.get_config.return_value
     reader.get_config.assert_any_call("/data/orders.csv")
-    assert first.kwargs == {"run_id": RUN_ID, "source_file": "orders.csv", "file_id": 1}
+    assert first.kwargs == {
+        "run_id": RUN_ID,
+        "source_file": "orders.csv",
+        "file_id": 1,
+        "drift": [],  # P5-9: nothing observed through the mocked reader
+    }
     assert lake.call_args_list[1].kwargs["source_file"] == "imdb.parquet"
     assert lake.call_args_list[1].kwargs["file_id"] == 2
 

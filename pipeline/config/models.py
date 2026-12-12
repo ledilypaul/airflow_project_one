@@ -8,6 +8,9 @@ et `config/defaults/*.yaml` (P2-1, constat M4).
               raw_path, staging_path   -> où l'écrire (P2-2, obligatoire)
     quality:  checks                   -> ce que le staging exige (P2-3, optionnel,
                                           voir pipeline/config/quality.py)
+    schema_drift: on_added, on_removed,
+              on_reordered, on_type_change -> que faire d'un fichier dont le schéma
+                                          dérive (P5-9, optionnel, valeurs par défaut)
 
 `extra="forbid"` partout : une clé inconnue ou mal orthographiée est une
 erreur, jamais ignorée. Les contrôles qui croisent les sections (storage
@@ -290,6 +293,27 @@ class ExecutionSection(_StrictModel):
         return str(value) if isinstance(value, int | float) else value
 
 
+DriftAction = Literal["ignore", "warn", "fail"]
+
+
+class SchemaDriftSection(_StrictModel):
+    """Politique face à une dérive de schéma (P5-9). `ignore` : rien n'est
+    signalé ; `warn` : le fichier passe, la dérive est consignée ; `fail` : le
+    fichier est `failed` (code de sortie 7), rien n'est écrit pour lui. Une
+    colonne ajoutée acceptée n'est jamais écrite (ni raw ni staging)."""
+
+    on_added: DriftAction = Field(default="warn", description="Colonne absente du schéma attendu.")
+    on_removed: DriftAction = Field(default="fail", description="Colonne attendue absente.")
+    on_reordered: DriftAction = Field(
+        default="fail",
+        description="Mêmes colonnes dans un autre ordre (autre que `fail` : CSV avec en-tête).",
+    )
+    on_type_change: DriftAction = Field(
+        default="fail",
+        description="Aucune valeur non vide de l'échantillon ne se convertit dans le type attendu.",
+    )
+
+
 class DbtSection(_StrictModel):
     generate: bool = Field(
         default=True,
@@ -320,6 +344,8 @@ class SourceConfig(_StrictModel):
         default=None, ge=0, le=10, description="Reprises des tâches du DAG ; 1 s'il est absent."
     )
     tags: list[Tag] = Field(default_factory=list, description="Étiquettes du DAG dans l'UI.")
+    # P5-9 : comparaison du schéma du fichier au schéma attendu, avant la lecture.
+    schema_drift: SchemaDriftSection = Field(default_factory=SchemaDriftSection)
     # P5-4 : couche staging dbt générée depuis cette config.
     dbt: DbtSection = Field(default_factory=DbtSection)
     # P5-8 : ressources du pod de la tâche Polars (KubernetesExecutor).
@@ -455,6 +481,7 @@ class SourceConfig(_StrictModel):
                 self.storage.staging_path if self.storage is not None else None,
                 engine,
             )
+        problems += self._schema_drift_problems(engine)
         if self.execution is not None and engine != "polars":
             problems.append(
                 f"execution : réservé au moteur polars (moteur {engine!r}) ; les ressources "
@@ -463,6 +490,22 @@ class SourceConfig(_StrictModel):
         if problems:
             raise ValueError("\n".join(problems))
         return self
+
+    def _schema_drift_problems(self, engine: Engine) -> list[str]:
+        """Réordonner n'a de sens que pour un CSV dont les colonnes se lisent par nom."""
+        if self.schema_drift.on_reordered == "fail":
+            return []
+        options = self.reader.options
+        header = (
+            options.get("header", False) if engine == "spark" else options.get("has_header", True)
+        )
+        if self.source.format in ("csv", "txt") and header is True:
+            return []
+        return [
+            f"schema_drift.on_reordered: {self.schema_drift.on_reordered!r} exige une source "
+            "csv/txt avec en-tête (`header: true`, ou `has_header` pour Polars) : sans lui, "
+            "les colonnes se lisent par position ou le format a son propre schéma"
+        ]
 
     def _storage_problems(self) -> list[str]:
         if self.storage is None:

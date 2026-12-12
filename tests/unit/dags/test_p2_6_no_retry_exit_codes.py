@@ -78,8 +78,9 @@ def test_p2_6_no_retry_exit_codes_match_the_job():
             job.EXIT_NO_ROWS,
             job.EXIT_INVALID_CONFIG,
             job.EXIT_QUALITY_FAILED,
+            job.EXIT_SCHEMA_DRIFT,
         }
-        == {2, 3, 5, 6}
+        == {2, 3, 5, 6, 7}
     )
     assert job.EXIT_FILES_FAILED not in NO_RETRY_EXIT_CODES
     assert job.EXIT_PARENT_GONE not in NO_RETRY_EXIT_CODES
@@ -170,6 +171,7 @@ def _operator(hook):
         (3, "no file_list row"),
         (5, "invalid reading config or LAKE_ROOT"),
         (6, "blocking quality checks"),
+        (7, "schema drift"),
     ],
 )
 def test_p2_6_deterministic_exit_codes_fail_without_retry(code, meaning):
@@ -185,7 +187,7 @@ def test_p2_6_deterministic_exit_codes_fail_without_retry(code, meaning):
     assert isinstance(exc_info.value.__cause__, AirflowException)
 
 
-@pytest.mark.parametrize("code", [1, 4, 7, 137, -9])
+@pytest.mark.parametrize("code", [1, 4, 8, 137, -9])
 def test_p2_6_other_exit_codes_keep_the_retries(code):
     with pytest.raises(AirflowException) as exc_info:
         _operator(_FakeHook(code)).execute({})
@@ -253,7 +255,9 @@ def _real_operator():
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="needs a POSIX PATH")
-@pytest.mark.parametrize(("code", "no_retry"), [(6, True), (3, True), (1, False), (4, False)])
+@pytest.mark.parametrize(
+    ("code", "no_retry"), [(6, True), (7, True), (3, True), (1, False), (4, False)]
+)
 def test_p2_6_real_hook_exit_code_decides_the_retry(fake_spark_submit, monkeypatch, code, no_retry):
     monkeypatch.setenv("P2_6_EXIT_CODE", str(code))
 
