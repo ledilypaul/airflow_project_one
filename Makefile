@@ -394,6 +394,8 @@ observability-up: export ALERTMANAGER_UID := $(shell id -u)
 observability-up: export ALERTMANAGER_GID := $(shell id -g)
 observability-up: alertmanager-config ## Start the OTel collector (OTLP 127.0.0.1:4318), Prometheus (http://127.0.0.1:9092) and Alertmanager (http://127.0.0.1:9093), profile `observability`
 	docker compose --profile observability up -d otel-collector prometheus alertmanager
+	@# compose does not recreate a container whose mounted files changed: reload the new channels
+	docker compose --profile observability kill -s SIGHUP alertmanager
 
 observability-down: ## Stop and remove the collector, Prometheus and Alertmanager containers (keeps the prometheus-data volume)
 	docker compose --profile observability rm --stop --force otel-collector prometheus alertmanager

@@ -109,6 +109,8 @@ def test_p3_3a_make_observability_up_generates_the_config_then_starts_alertmanag
 
     assert re.search(r"^observability-up:.*\balertmanager-config\b", makefile, re.MULTILINE)
     assert "up -d otel-collector prometheus alertmanager" in makefile
+    # P3-3a review C-1: a channel added while the stack runs must be reloaded
+    assert "kill -s SIGHUP alertmanager" in makefile
     assert "rm --stop --force otel-collector prometheus alertmanager" in makefile
     assert "scripts/alertmanager_config.py" in makefile
     assert "observability-up: export ALERTMANAGER_UID" in makefile
