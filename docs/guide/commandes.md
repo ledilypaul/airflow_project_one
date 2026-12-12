@@ -69,7 +69,8 @@ Détails : [](../exploitation/lignage.md).
 | Commande | Effet |
 |---|---|
 | `make metrics-env` | affiche les variables OpenTelemetry que `make airflow` exporte |
-| `make observability-up` | démarre le collecteur (`127.0.0.1:4318`) et Prometheus (`127.0.0.1:9092`) |
+| `make alertmanager-config` | génère `secrets/alertmanager/` (configuration et fichiers secrets) depuis les variables `ALERTMANAGER_*` ; sans canal, rien n'est envoyé |
+| `make observability-up` | génère cette configuration, puis démarre le collecteur (`127.0.0.1:4318`), Prometheus (`127.0.0.1:9092`) et Alertmanager (`127.0.0.1:9093`) |
 | `make observability-down` | les arrête et les supprime, garde le volume Prometheus |
 
 Détails : [](../exploitation/observabilite.md).

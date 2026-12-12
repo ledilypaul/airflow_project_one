@@ -179,7 +179,7 @@ IMAGE := $(IMAGE_REPOSITORY):$(IMAGE_TAG)
 .PHONY: help install lint fmt test check db-port-check db-up db-down \
 	airflow-init airflow demo spark-job transform-sync dbt-codegen dbt-parse dbt-build \
 	lineage-jar lineage-show lineage-transport lineage-clean \
-	lineage-up lineage-down metrics-env observability-up observability-down \
+	lineage-up lineage-down metrics-env alertmanager-config observability-up observability-down \
 	k8s-tools kind-up kind-down image kind-load k8s-chart k8s-install \
 	k8s-uninstall k8s-load-data k8s-spark-clean k8s-ui k8s-ui-password \
 	api-dags api-runs api-trigger docs docs-serve docs-clean
@@ -382,11 +382,21 @@ metrics-env: ## Print the OpenTelemetry variables `make airflow` exports (metric
 	if [ -n "$$vars" ]; then printf '%s\n' "$$vars"; \
 	else echo "metrics off: OTEL_EXPORTER_OTLP_ENDPOINT is not set"; fi
 
-observability-up: ## Start the OTel collector (OTLP 127.0.0.1:4318) and Prometheus (http://127.0.0.1:9092), profile `observability`
-	docker compose --profile observability up -d otel-collector prometheus
+# P3-3a: the Slack webhook and SMTP password are read from the environment or
+# ENV_FILE (.env), written to secrets/alertmanager/ (mode 600) and read by the
+# container through *_file options: never in the configuration, on a command
+# line or in a log. Without a channel the configuration only has an empty
+# receiver: nothing is sent. The container runs as the current user to read them.
+alertmanager-config: ## Generate secrets/alertmanager/ (config + secret files) from ALERTMANAGER_* (environment or .env); no channel = nothing sent
+	$(PYTHON) scripts/alertmanager_config.py $(if $(ENV_FILE),--env-file '$(ENV_FILE)')
 
-observability-down: ## Stop and remove the collector and Prometheus containers (keeps the prometheus-data volume)
-	docker compose --profile observability rm --stop --force otel-collector prometheus
+observability-up: export ALERTMANAGER_UID := $(shell id -u)
+observability-up: export ALERTMANAGER_GID := $(shell id -g)
+observability-up: alertmanager-config ## Start the OTel collector (OTLP 127.0.0.1:4318), Prometheus (http://127.0.0.1:9092) and Alertmanager (http://127.0.0.1:9093), profile `observability`
+	docker compose --profile observability up -d otel-collector prometheus alertmanager
+
+observability-down: ## Stop and remove the collector, Prometheus and Alertmanager containers (keeps the prometheus-data volume)
+	docker compose --profile observability rm --stop --force otel-collector prometheus alertmanager
 
 ##@ Kubernetes (kind + Helm, P3-2; optional, never used by make airflow / make check)
 

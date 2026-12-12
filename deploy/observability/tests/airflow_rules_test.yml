@@ -32,6 +32,7 @@ tests:
             exp_annotations:
               summary: "A run of DAG read_file_dag failed"
               description: "DAG read_file_dag had a run in the `failed` state during the last 15 minutes. See the task logs; for an ingest__<source> DAG, the Spark exit code (1 to 6) is in the failure message (CLAUDE.md, 'Running the Spark job standalone') and the structured line `airflow_failure` of the task log."
+              runbook_url: "https://ledilypaul.github.io/airflow_project_one/exploitation/observabilite.html#airflowdagrunfailed"
 
   # A later failure of a DAG whose counter already exists.
   - name: a further failure fires, a quiet counter does not
@@ -53,6 +54,7 @@ tests:
             exp_annotations:
               summary: "A run of DAG transform_dag failed"
               description: "DAG transform_dag had a run in the `failed` state during the last 15 minutes. See the task logs; for an ingest__<source> DAG, the Spark exit code (1 to 6) is in the failure message (CLAUDE.md, 'Running the Spark job standalone') and the structured line `airflow_failure` of the task log."
+              runbook_url: "https://ledilypaul.github.io/airflow_project_one/exploitation/observabilite.html#airflowdagrunfailed"
       # 15 minutes after the failure, it resolves.
       - eval_time: 50m
         alertname: AirflowDagRunFailed
@@ -117,6 +119,7 @@ tests:
             exp_annotations:
               summary: "A run of DAG read_file_dag failed"
               description: "DAG read_file_dag had a run in the `failed` state during the last 15 minutes. See the task logs; for an ingest__<source> DAG, the Spark exit code (1 to 6) is in the failure message (CLAUDE.md, 'Running the Spark job standalone') and the structured line `airflow_failure` of the task log."
+              runbook_url: "https://ledilypaul.github.io/airflow_project_one/exploitation/observabilite.html#airflowdagrunfailed"
       - eval_time: 58m
         alertname: AirflowDagRunFailed
         exp_alerts: []
@@ -189,6 +192,7 @@ tests:
             exp_annotations:
               summary: "No Airflow scheduler heartbeat for 5 minutes"
               description: "No new `scheduler_heartbeat` for 5 minutes: the scheduler is down or stuck, or Airflow is not running with `OTEL_EXPORTER_OTLP_ENDPOINT` set. No DAG run is created or scheduled meanwhile (Asset events pile up)."
+              runbook_url: "https://ledilypaul.github.io/airflow_project_one/exploitation/observabilite.html#airflowschedulerheartbeatmissing"
 
   - name: a vanished scheduler series fires
     interval: 1m
@@ -203,6 +207,7 @@ tests:
             exp_annotations:
               summary: "No Airflow scheduler heartbeat for 5 minutes"
               description: "No new `scheduler_heartbeat` for 5 minutes: the scheduler is down or stuck, or Airflow is not running with `OTEL_EXPORTER_OTLP_ENDPOINT` set. No DAG run is created or scheduled meanwhile (Asset events pile up)."
+              runbook_url: "https://ledilypaul.github.io/airflow_project_one/exploitation/observabilite.html#airflowschedulerheartbeatmissing"
 
   # SEC-4: another service's heartbeat does not hide the death of ours.
   - name: another service's heartbeat does not hide a dead scheduler
@@ -220,6 +225,7 @@ tests:
             exp_annotations:
               summary: "No Airflow scheduler heartbeat for 5 minutes"
               description: "No new `scheduler_heartbeat` for 5 minutes: the scheduler is down or stuck, or Airflow is not running with `OTEL_EXPORTER_OTLP_ENDPOINT` set. No DAG run is created or scheduled meanwhile (Asset events pile up)."
+              runbook_url: "https://ledilypaul.github.io/airflow_project_one/exploitation/observabilite.html#airflowschedulerheartbeatmissing"
 
   # And the stale series of the previous scheduler instance (restart) does not
   # fire while the new one beats.
@@ -257,6 +263,7 @@ tests:
             exp_annotations:
               summary: "Task read_file_dag.spark_read_files stuck in `scheduled`"
               description: "Task spark_read_files of DAG read_file_dag has been `scheduled` for 15 minutes while no task runs or is queued. Two causes: its pool does not exist (`make airflow-init` imports deploy/airflow/pools.json; the scheduler log says `Tasks using non-existent pool ... will not be scheduled`), or its DAG is paused (the scheduler does not queue the tasks of a paused DAG)."
+              runbook_url: "https://ledilypaul.github.io/airflow_project_one/exploitation/observabilite.html#airflowtaskstuckscheduled"
 
   # Pool `spark` (1 slot) busy with another mapped instance: a normal queue.
   - name: a task waiting behind a running one does not fire
@@ -300,6 +307,7 @@ tests:
             exp_annotations:
               summary: "Task read_file_dag.spark_read_files stuck in `scheduled`"
               description: "Task spark_read_files of DAG read_file_dag has been `scheduled` for 15 minutes while no task runs or is queued. Two causes: its pool does not exist (`make airflow-init` imports deploy/airflow/pools.json; the scheduler log says `Tasks using non-existent pool ... will not be scheduled`), or its DAG is paused (the scheduler does not queue the tasks of a paused DAG)."
+              runbook_url: "https://ledilypaul.github.io/airflow_project_one/exploitation/observabilite.html#airflowtaskstuckscheduled"
 
   # --- AirflowDagImportErrors (P3-8) --------------------------------------
   # The gauge is 0 while every file imports, then 2 from minute 5 (a broken
@@ -323,6 +331,7 @@ tests:
             exp_annotations:
               summary: "2 DAG file import error(s)"
               description: "The DAG processor has found 2 import error(s) for 10 minutes: the DAGs of those files are not updated, a new DAG does not appear. List them with `airflow dags list-import-errors` or in the UI (Import Errors). For transform_dag, a missing or stale dbt manifest is the usual cause: run `make dbt-parse` (CLAUDE.md, 'dbt transformation layer')."
+              runbook_url: "https://ledilypaul.github.io/airflow_project_one/exploitation/observabilite.html#airflowdagimporterrors"
 
   # A file broken for 6 minutes (an edit, a dbt-parse in progress): not an alert.
   - name: a short-lived import error does not fire
@@ -376,6 +385,7 @@ tests:
             exp_annotations:
               summary: "3 DAG file import error(s)"
               description: "The DAG processor has found 3 import error(s) for 10 minutes: the DAGs of those files are not updated, a new DAG does not appear. List them with `airflow dags list-import-errors` or in the UI (Import Errors). For transform_dag, a missing or stale dbt manifest is the usual cause: run `make dbt-parse` (CLAUDE.md, 'dbt transformation layer')."
+              runbook_url: "https://ledilypaul.github.io/airflow_project_one/exploitation/observabilite.html#airflowdagimporterrors"
       - eval_time: 30m
         alertname: AirflowDagImportErrors
         exp_alerts: []
@@ -430,6 +440,7 @@ tests:
             exp_annotations:
               summary: "A DAG run has been queued for 15 minutes with nothing running"
               description: "1 DAG run(s) have been `queued` for 15 minutes while no DAG run is `running`, so they are not waiting for max_active_runs. The scheduler does not start the runs of a paused or stale DAG: unpause the DAG (CLAUDE.md, 'Unpause transform_dag before the first listing') or check why the DAG is stale (an import error, a removed file)."
+              runbook_url: "https://ledilypaul.github.io/airflow_project_one/exploitation/observabilite.html#airflowdagrunstuckqueued"
 
   # max_active_runs=1: the next listing's run waits behind a running one.
   - name: a run queued behind a running one does not fire
@@ -484,6 +495,7 @@ tests:
             exp_annotations:
               summary: "A DAG run has been queued for 15 minutes with nothing running"
               description: "2 DAG run(s) have been `queued` for 15 minutes while no DAG run is `running`, so they are not waiting for max_active_runs. The scheduler does not start the runs of a paused or stale DAG: unpause the DAG (CLAUDE.md, 'Unpause transform_dag before the first listing') or check why the DAG is stale (an import error, a removed file)."
+              runbook_url: "https://ledilypaul.github.io/airflow_project_one/exploitation/observabilite.html#airflowdagrunstuckqueued"
 
   # SEC-4: another service's running run must not mask a stuck queue of ours,
   # and another service's queued run must not fire ours.
@@ -504,6 +516,7 @@ tests:
             exp_annotations:
               summary: "A DAG run has been queued for 15 minutes with nothing running"
               description: "1 DAG run(s) have been `queued` for 15 minutes while no DAG run is `running`, so they are not waiting for max_active_runs. The scheduler does not start the runs of a paused or stale DAG: unpause the DAG (CLAUDE.md, 'Unpause transform_dag before the first listing') or check why the DAG is stale (an import error, a removed file)."
+              runbook_url: "https://ledilypaul.github.io/airflow_project_one/exploitation/observabilite.html#airflowdagrunstuckqueued"
 
   - name: another service's queued run alone does not fire
     interval: 1m

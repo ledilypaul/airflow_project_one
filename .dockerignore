@@ -24,6 +24,7 @@
 # Generated or local files inside the allowed directories.
 **/__pycache__/
 **/*.pyc
+secrets/
 **/.env
 **/.env.*
 transform/.venv/

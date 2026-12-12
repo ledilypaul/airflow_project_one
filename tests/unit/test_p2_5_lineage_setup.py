@@ -23,7 +23,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 MARQUEZ_SERVICES = {"marquez-db", "marquez-api", "marquez-web"}
 # P3-3: the other optional stack, under its own profile (guarded by
 # tests/unit/test_p3_3_observability_setup.py).
-OBSERVABILITY_SERVICES = {"otel-collector", "prometheus"}
+OBSERVABILITY_SERVICES = {"otel-collector", "prometheus", "alertmanager"}
 PROJECT_HOST_PORTS = {"5434", "6379", "8080"}
 
 

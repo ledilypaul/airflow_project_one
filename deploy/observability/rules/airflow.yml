@@ -4,8 +4,9 @@
 # tests/airflow_rules_test.yml, run by tests/integration/test_p3_3_promtool.py.
 #
 # Five signals, picked for the failures this pipeline already documents
-# (CLAUDE.md). The first three are P3-3, the last two P3-8. No Alertmanager:
-# an alert is read in the Prometheus UI.
+# (CLAUDE.md). The first three are P3-3, the last two P3-8. Alertmanager (P3-3a,
+# scripts/alertmanager_config.py) sends them to Slack and/or e-mail; each one
+# carries a `runbook_url`: its section of docs/exploitation/observabilite.md.
 #
 # Every Airflow series is selected with job="airflow_project_one": the
 # OTEL_SERVICE_NAME `make airflow` sets, which the scrape keeps as `job`
@@ -53,6 +54,7 @@ groups:
         labels:
           severity: critical
         annotations:
+          runbook_url: "https://ledilypaul.github.io/airflow_project_one/exploitation/observabilite.html#airflowdagrunfailed"
           summary: "A run of DAG {{ $labels.dag_id }} failed"
           description: >-
             DAG {{ $labels.dag_id }} had a run in the `failed` state during the last 15
@@ -75,6 +77,7 @@ groups:
         labels:
           severity: critical
         annotations:
+          runbook_url: "https://ledilypaul.github.io/airflow_project_one/exploitation/observabilite.html#airflowschedulerheartbeatmissing"
           summary: "No Airflow scheduler heartbeat for 5 minutes"
           description: >-
             No new `scheduler_heartbeat` for 5 minutes: the scheduler is down or stuck,
@@ -101,6 +104,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: "https://ledilypaul.github.io/airflow_project_one/exploitation/observabilite.html#airflowtaskstuckscheduled"
           summary: "Task {{ $labels.dag_id }}.{{ $labels.task_id }} stuck in `scheduled`"
           description: >-
             Task {{ $labels.task_id }} of DAG {{ $labels.dag_id }} has been `scheduled`
@@ -126,6 +130,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: "https://ledilypaul.github.io/airflow_project_one/exploitation/observabilite.html#airflowdagimporterrors"
           summary: "{{ $value }} DAG file import error(s)"
           description: >-
             The DAG processor has found {{ $value }} import error(s) for 10 minutes: the
@@ -152,6 +157,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: "https://ledilypaul.github.io/airflow_project_one/exploitation/observabilite.html#airflowdagrunstuckqueued"
           summary: "A DAG run has been queued for 15 minutes with nothing running"
           description: >-
             {{ $value }} DAG run(s) have been `queued` for 15 minutes while no DAG run is

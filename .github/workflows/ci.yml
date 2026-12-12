@@ -92,11 +92,15 @@ jobs:
       # REQUIRE_LINEAGE=1 (P2-5) : de même pour le vrai job Spark avec son
       # listener OpenLineage (tests/integration/test_p2_5_spark_lineage.py)
       # si le jar manquait.
+      # REQUIRE_ALERTMANAGER=1 (P3-3a) : `amtool check-config` et l'envoi vers un récepteur
+      # local (tests/integration/test_p3_3a_alertmanager.py, image d'Alertmanager du compose)
+      # échouent au lieu d'être ignorés si Docker manquait.
       - name: Run test suite (includes DAG import check, real dbt builds and Spark lineage)
         run: uv run pytest tests/ -q
         env:
           REQUIRE_DBT: "1"
           REQUIRE_LINEAGE: "1"
+          REQUIRE_ALERTMANAGER: "1"
           AIRFLOW__COSMOS__ENABLE_TELEMETRY: "False"
 
   # P5-8 : le moteur Polars sans Spark ni Airflow. Seules les dépendances du cœur
