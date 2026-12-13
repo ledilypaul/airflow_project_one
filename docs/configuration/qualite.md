@@ -20,7 +20,8 @@ Dans la config d'une source, `quality.checks` est une liste dont chaque élémen
 | `row_count` | `min` et/ou `max` | le nombre de lignes sort des bornes |
 
 Chaque contrôle a un nom stable (`name`, ou un nom dérivé : `not_null(id)`, `unique(a,b)`,
-`row_count`) et une `severity` : `error` (par défaut) ou `warn`.
+`row_count`) et une `severity` : `error` (par défaut), `warn` ou `quarantine`
+(voir [la quarantaine](#quarantaine-des-lignes-non-conformes)).
 
 ```yaml
 quality:
@@ -66,17 +67,20 @@ Les contrôles tournent sur les lignes **déjà nettoyées pour le staging** (li
 exacts retirés) : une agrégation pour tous les contrôles par ligne et le nombre de lignes, plus un
 `groupBy` par `unique`, sans jamais rapatrier de données (`collect`).
 
-## Les quatre statuts
+## Les statuts
 
 | Statut | Sens |
 |---|---|
 | `pass` | aucune ligne en échec |
 | `fail` | des lignes en échec, sévérité `error` |
 | `warn` | des lignes en échec, sévérité `warn` |
+| `quarantine` | des lignes en échec, écartées dans `quarantine/<table>` |
 | `error` | le contrôle n'a pas pu s'exécuter (colonne absente, regex refusée, erreur Spark) ; `failed_rows` est nul |
 
-Un contrôle est **bloquant** quand sa sévérité est `error` et son statut `fail` ou `error`. Un
-`warn` ne bloque jamais, même en statut `error` (qui est alors journalisé au niveau ERROR).
+Un contrôle est **bloquant** quand sa sévérité est `error` et son statut `fail` ou `error`, ou
+quand sa sévérité est `quarantine` et son statut `error` (ses lignes ne pourraient pas être
+écartées). Un `warn` ne bloque jamais, même en statut `error` (qui est alors journalisé au niveau
+ERROR).
 
 ## Quand un contrôle bloque
 
@@ -89,6 +93,57 @@ Un contrôle est **bloquant** quand sa sévérité est `error` et son statut `fa
 Si le **moteur** lui-même lève une erreur, c'est pareil (il échoue fermé), avec
 `quality checks could not run: <cause>`, mais le job sort avec le code 1 : la cause peut être
 passagère.
+
+## Quarantaine des lignes non conformes
+
+Sans quarantaine, une valeur qui ne se convertit pas entre en staging comme nulle, et une ligne
+en échec d'un contrôle bloquant fait échouer tout le fichier. La section `quarantine` (P5-13),
+optionnelle, écarte ces lignes et garde les autres :
+
+```yaml
+source:
+  name: orders
+  format: csv
+  patterns: ["orders_*.csv"]
+reader:
+  options: {has_header: true}
+  columns_type: {order_id: int, amount: double}
+storage:
+  format: parquet
+  mode: overwrite
+  raw_path: raw/
+  staging_path: staging/
+quarantine:
+  max_ratio: 0.05   # défaut ; au-delà de 5 % de lignes écartées, le fichier échoue
+quality:
+  checks:
+    - {type: not_null, column: order_id, severity: quarantine}
+    - {type: range, column: amount, min: 0, severity: quarantine}
+```
+
+Une ligne est écartée dans deux cas :
+
+- **valeur non convertible** (csv/txt avec `columns_type`) : un texte non vide que le moteur ne
+  peut pas convertir dans le type déclaré. Raison : `conversion: amount='12,5' vers double` ;
+- **contrôle `severity: quarantine`** (`not_null`, `accepted_values`, `range`, `regex`). Raison :
+  le nom du contrôle. `unique` et `row_count` jugent le fichier entier : la sévérité y est
+  refusée au chargement.
+
+La section exige `storage.staging_path` et au moins un des deux cas ci-dessus. Avec Spark, les
+options `mode` (autre que `PERMISSIVE`) et `columnNameOfCorruptRecord` sont refusées.
+
+- Les autres contrôles (`error`, `warn`, `unique`, `row_count`) jugent les lignes **gardées**.
+- Le **raw** garde toutes les lignes.
+- `<LAKE_ROOT>/quarantine/<table>/` contient les colonnes déclarées en texte (la valeur
+  d'origine pour une valeur non convertible), `quarantine_reasons`, `lake_file_id` et
+  `lake_ingested_at`, partitionnées comme les autres zones. Un retry réécrit la partition.
+- `quality/<table>` reçoit une ligne `check_type = quarantine` avec le nombre de lignes
+  écartées.
+- Jusqu'à `max_ratio` inclus, le fichier reste `processed`. **Au-delà**, il est `failed`
+  (code 6), rien n'entre en staging **ni en quarantaine** : corrigez le fichier ou la config à
+  partir du raw et du résultat dans `quality/<table>`.
+
+Rien n'est réinjecté automatiquement, et les doublons ne vont pas en quarantaine.
 
 ## Où lire les résultats
 

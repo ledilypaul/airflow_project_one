@@ -7,13 +7,14 @@ zones, au sein desquelles chaque **table** correspond à une source.
 <LAKE_ROOT>/
 ├── raw/<table>/        le fichier tel qu'il a été lu
 ├── staging/<table>/    le même après nettoyage, seulement si les contrôles ne bloquent pas
-└── quality/<table>/    un résultat par contrôle qualité exécuté
+├── quality/<table>/    un résultat par contrôle qualité exécuté
+└── quarantine/<table>/ les lignes écartées (sources avec une section `quarantine`)
     └── lake_run_id=<id du listing>/lake_source_file=<nom du fichier>/part-*.parquet
 ```
 
 Les noms de zone (`raw/`, `staging/`) viennent de `storage.raw_path` et `storage.staging_path` de la
-config de la source ; `quality/` est réservé aux résultats, et aucun chemin de config ne peut
-commencer par `quality/`.
+config de la source ; `quality/` est réservé aux résultats et `quarantine/` aux lignes écartées : aucun
+chemin de config ne peut commencer par l'un d'eux.
 
 ## Partitions
 

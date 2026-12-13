@@ -55,7 +55,7 @@ def run_quality_checks(data: pl.LazyFrame, checks: Sequence[QualityCheck]) -> li
     schema = data.collect_schema()
     return evaluate_checks(
         checks,
-        condition=lambda check: _failing_row_condition(schema, check),
+        condition=lambda check: failing_row_condition(schema, check),
         key=lambda name: _column(schema, name),
         aggregate=lambda conditions, errors: _aggregate(data, conditions, errors),
         duplicated_rows=lambda keys: _duplicated_rows(data, keys),
@@ -95,7 +95,7 @@ def _column(schema: pl.Schema, name: str) -> str:
     return name
 
 
-def _text(column: pl.Expr, dtype: pl.DataType) -> pl.Expr:
+def text_form(column: pl.Expr, dtype: pl.DataType) -> pl.Expr:
     """La forme texte de Spark (`cast("string")`) d'une colonne."""
     if isinstance(dtype, pl.Datetime):
         micros = column.dt.microsecond().cast(pl.String).str.zfill(6).str.strip_chars_end("0")
@@ -112,7 +112,7 @@ def _text(column: pl.Expr, dtype: pl.DataType) -> pl.Expr:
     return column.cast(pl.String)
 
 
-def _failing_row_condition(schema: pl.Schema, check: QualityCheck) -> pl.Expr:
+def failing_row_condition(schema: pl.Schema, check: QualityCheck) -> pl.Expr:
     """Vraie pour une ligne en échec (jamais sur un null, sauf pour not_null)."""
     column = pl.col(_column(schema, check.column))
     dtype = schema[check.column]
@@ -120,7 +120,7 @@ def _failing_row_condition(schema: pl.Schema, check: QualityCheck) -> pl.Expr:
         return column.is_null()
     if isinstance(check, AcceptedValuesCheck):
         accepted = [as_text(v) for v in check.values]
-        return column.is_not_null() & ~_text(column, dtype).is_in(accepted)
+        return column.is_not_null() & ~text_form(column, dtype).is_in(accepted)
     if isinstance(check, RangeCheck):
         if not dtype.is_numeric():
             name = _SPARK_NAMES.get(dtype, str(dtype).lower())
@@ -138,7 +138,7 @@ def _failing_row_condition(schema: pl.Schema, check: QualityCheck) -> pl.Expr:
         error = _regex_error(check.pattern)
         if error is not None:
             raise _CheckError(f"check error: invalid regex (str.contains): {error}")
-        return column.is_not_null() & ~_text(column, dtype).str.contains(check.pattern)
+        return column.is_not_null() & ~text_form(column, dtype).str.contains(check.pattern)
     raise TypeError(f"unsupported check type {check.type!r}")  # pragma: no cover
 
 

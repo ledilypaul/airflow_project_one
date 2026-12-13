@@ -13,6 +13,9 @@ PASS = "pass"
 FAIL = "fail"
 WARN = "warn"
 ERROR = "error"
+# P5-13 : des lignes en échec d'un contrôle `severity: quarantine`, écartées dans
+# quarantine/<table> ; le fichier, lui, continue (jamais bloquant).
+QUARANTINE = "quarantine"
 
 _MAX_MESSAGE = 500
 
@@ -25,7 +28,7 @@ RESULTS_SCHEMA = pa.schema(
         pa.field("check_type", pa.string(), False),
         pa.field("check_columns", pa.list_(pa.field("element", pa.string(), False)), False),
         pa.field("severity", pa.string(), False),
-        # pass | fail | warn | error (voir pipeline/quality/checks.py).
+        # pass | fail | warn | quarantine | error (voir pipeline/quality/checks.py).
         pa.field("status", pa.string(), False),
         # Lignes en échec ; null pour row_count et pour le statut error.
         pa.field("failed_rows", pa.int64(), True),
@@ -65,7 +68,12 @@ class CheckResult:
 
     @property
     def blocking(self) -> bool:
-        """Sévérité `error` et statut `fail` ou `error` : staging non écrit."""
+        """Staging non écrit : sévérité `error` et statut `fail` ou `error`, ou
+        contrôle `quarantine` qui n'a pas pu s'exécuter (statut `error`) : ses
+        lignes ne pourraient pas être écartées, le staging les garderait en silence.
+        Un contrôle `quarantine` en échec (statut `quarantine`) ne bloque pas."""
+        if self.severity == "quarantine":
+            return self.status == ERROR
         return self.severity == "error" and self.status in (FAIL, ERROR)
 
 
@@ -188,7 +196,7 @@ def check_result(
 
 
 def _failed_status(check: QualityCheck) -> str:
-    return WARN if check.severity == "warn" else FAIL
+    return {"warn": WARN, "quarantine": QUARANTINE}.get(check.severity, FAIL)
 
 
 def evaluate_checks(

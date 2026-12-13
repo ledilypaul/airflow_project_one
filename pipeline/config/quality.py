@@ -20,6 +20,12 @@
           min: 1
           name: not_empty         # optionnel : nom stable, sinon dérivé (`row_count`)
 
+Sévérité `quarantine` (P5-13) : pour `not_null`, `accepted_values`, `range` et
+`regex` seulement (un contrôle de fichier entier, `unique` ou `row_count`, n'a pas
+de ligne à écarter), avec une section `quarantine` à la racine de la config. Les
+lignes en échec vont dans `quarantine/<table>`, les autres en staging ; au-delà de
+`quarantine.max_ratio` le fichier échoue (statut `fail`, code 6).
+
 Union discriminée sur `type`, `extra="forbid"` partout. Les contrôles
 s'exécutent en Spark pur (`pipeline/quality/checks.py`) sur le DataFrame
 nettoyé pour le staging. Statut de chaque contrôle : `pass`, `fail` (échec,
@@ -97,8 +103,16 @@ from pipeline.config.types import resolve_column_type
 # Zone réservée sous LAKE_ROOT aux résultats des contrôles :
 # <LAKE_ROOT>/quality/<table>/ (aucun raw_path ni staging_path ne peut y entrer).
 QUALITY_ZONE = "quality"
+# Zone réservée aux lignes écartées (P5-13) : <LAKE_ROOT>/quarantine/<table>/.
+QUARANTINE_ZONE = "quarantine"
+# Colonnes de la quarantaine : la liste des raisons (écrite), et le texte d'origine
+# d'une ligne non convertible (interne au job : jamais écrite, ni dans raw ni ailleurs).
+# Une colonne déclarée ne peut pas porter ces noms.
+QUARANTINE_REASONS_COLUMN = "quarantine_reasons"
+QUARANTINE_SOURCE_COLUMN = "quarantine_source"
+QUARANTINE_COLUMNS = (QUARANTINE_REASONS_COLUMN, QUARANTINE_SOURCE_COLUMN)
 
-Severity = Literal["error", "warn"]
+Severity = Literal["error", "warn", "quarantine"]
 
 # Bornes d'un entier que Spark sait comparer (LongType) : au-delà, `F.lit`
 # lève une Py4JError (NumberFormatException) à l'exécution (C-1).
@@ -144,7 +158,11 @@ class _Check(BaseModel):
     )
     severity: Severity = Field(
         default="error",
-        description="error : un échec empêche le staging ; warn : consigné seulement.",
+        description=(
+            "error : un échec empêche le staging ; warn : consigné seulement ; quarantine "
+            "(not_null, accepted_values, range, regex ; section `quarantine` obligatoire) : "
+            "les lignes en échec vont dans quarantine/<table>, les autres en staging."
+        ),
     )
 
     @property
@@ -309,6 +327,15 @@ class SchemaDriftCheck(_Check):
         return tuple(self.columns)
 
 
+class QuarantineCheck(_Check):
+    """Ligne de `quality/<table>` pour la quarantaine d'un fichier (P5-13) :
+    combien de lignes ont été écartées, et le seuil `quarantine.max_ratio`.
+    Produite par le job, jamais déclarée : hors de `QualityCheck`."""
+
+    type: Literal["quarantine"] = "quarantine"
+    max_ratio: float
+
+
 def python_regex_problem(pattern: str) -> str | None:
     """Message d'erreur si `pattern` sort du sous-ensemble commun à Python et
     Java vérifiable sans JVM, None sinon (voir le docstring du module)."""
@@ -377,9 +404,12 @@ def quality_problems(
     columns_type: dict[str, str] | None,
     staging_path: str | None,
     engine: Engine = "spark",
+    quarantine: bool | None = None,
 ) -> list[str]:
     """Règles qui croisent les contrôles et les autres sections ; messages
-    préfixés par leur chemin (`quality.checks.<i> (<nom>)`)."""
+    préfixés par leur chemin (`quality.checks.<i> (<nom>)`). `quarantine` : la
+    source déclare une section `quarantine` (None : inconnu, sa forme est
+    invalide, la règle n'est pas jugée)."""
     problems: list[str] = []
     if staging_path is None:
         problems.append(
@@ -392,6 +422,7 @@ def quality_problems(
     for index, check in enumerate(quality.checks):
         where = f"quality.checks.{index} ({check.check_name})"
         problems.extend(f"{where}: {p}" for p in check.semantic_problems(engine))
+        problems.extend(f"{where}: {p}" for p in _severity_problems(check, quarantine))
         if columns_type is not None:
             problems.extend(f"{where}: {p}" for p in _column_problems(check, columns_type))
 
@@ -412,6 +443,27 @@ def quality_problems(
             else:
                 seen_names[name] = index
     return problems
+
+
+def _severity_problems(check: _Check, quarantine: bool | None) -> list[str]:
+    if check.severity != "quarantine":
+        return []
+    if isinstance(check, UniqueCheck | RowCountCheck):
+        what = (
+            "l'unicité d'une combinaison"
+            if isinstance(check, UniqueCheck)
+            else "le nombre de lignes du fichier"
+        )
+        return [
+            f"severity: quarantine refusée sur {check.type} : il juge {what}, pas une ligne, "
+            "donc aucune ligne à écarter (utiliser error ou warn)"
+        ]
+    if quarantine is False:
+        return [
+            "severity: quarantine exige une section `quarantine` (seuil max_ratio) : "
+            "déclarer `quarantine: {}` pour le seuil par défaut"
+        ]
+    return []
 
 
 def _column_problems(check: _Check, columns_type: dict[str, str]) -> list[str]:
