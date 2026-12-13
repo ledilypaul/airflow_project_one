@@ -9,6 +9,30 @@ de frappe est une erreur, jamais ignorée en silence.
 La racine se choisit par `PIPELINE_CONFIG_ROOT` (chemin absolu, défaut `config/`). Sans dossier `defaults/` dans cette racine, les défauts par extension du moteur (`config/defaults/`) s'appliquent. `make demo` utilise `examples/config`.
 :::
 
+## Partir d'un fichier exemple
+
+C'est la voie par défaut pour ajouter une source (P5-5) :
+
+```bash
+make onboard FILE=data/ventes_2026-12-01.csv NAME=ventes   # ENGINE=, OUTPUT=, FORCE=1
+```
+
+La commande lit un échantillon (1 000 lignes), écrit `config/sources/ventes.yaml` avec un
+commentaire par choix, et liste les points à vérifier. Elle infère le format, le séparateur,
+l'en-tête, l'encodage, les types et le motif (`ventes_*.csv`), et propose des contrôles en `warn`.
+Relisez le fichier, ajustez-le, commitez-le : le DAG `ingest__ventes` apparaît au parsing suivant,
+et `make dbt-codegen` produit le staging (csv/txt, les seuls avec `columns_type`).
+
+- Un nom déjà pris, des motifs qui recouvrent ceux d'une autre source, des tables du lake
+  imbriquées ou un fichier existant sans `FORCE=1` sont refusés.
+- Un fichier latin-1 donne `engine: spark` et `ISO-8859-1`. Un fichier Windows-1252 (`€`, `’`,
+  `œ`) ou en partie UTF-8 est refusé. Pour rester sur Polars, convertissez-le : `iconv -f ISO-8859-1 -t UTF-8 entree.csv > sortie.csv`.
+- L'inférence ne voit que l'échantillon. Une colonne à zéros en tête reste en `string`.
+- Les valeurs d'`accepted_values` viennent du fichier et seront commitées : vérifiez qu'aucune
+  n'est une donnée personnelle.
+
+Rien ne quitte la machine et aucun LLM n'est appelé.
+
 ## Un exemple complet
 
 ```yaml
