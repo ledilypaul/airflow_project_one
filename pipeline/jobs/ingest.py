@@ -173,10 +173,9 @@ def write_to_lake(
     quarantine = config.quarantine
     if staging_target is not None:
         engine.delete_partition(config.quality_zone_target, run_id=run_id, source_file=source_file)
-        if quarantine is not None:
-            engine.delete_partition(
-                config.quarantine_target, run_id=run_id, source_file=source_file
-            )
+        engine.delete_partition(
+            config.quarantine_zone_target, run_id=run_id, source_file=source_file
+        )
     persisted: list[Frame] = []
     if staging_target is not None:
         # Two writes from the same read: keep it rather than reading and
@@ -378,7 +377,7 @@ def _forget_results(engine: Engine, config: SourceConfig, partition: dict) -> No
     staging data. Best effort: the staging write error is the one that matters."""
     for target, what in (
         (config.quality_zone_target, "quality results"),
-        (config.quarantine_target, "quarantined rows"),
+        (config.quarantine_zone_target, "quarantined rows"),
     ):
         if target is None:
             continue
@@ -502,12 +501,11 @@ def _record_drift_failure(
         engine.delete_partition(
             target, run_id=partition["run_id"], source_file=partition["source_file"]
         )
-        if config.quarantine_target is not None:
-            engine.delete_partition(
-                config.quarantine_target,
-                run_id=partition["run_id"],
-                source_file=partition["source_file"],
-            )
+        engine.delete_partition(
+            config.quarantine_zone_target,
+            run_id=partition["run_id"],
+            source_file=partition["source_file"],
+        )
         engine.write_results(results, target, source_name=config.source.name, **partition)
     except Exception as exc:  # noqa: BLE001 - the drift message stays the file's error
         notes.append(f"drift not recorded: {short_error(exc)}")

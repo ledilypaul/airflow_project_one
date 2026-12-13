@@ -30,6 +30,7 @@ def test_p5_13_output_targets_list_the_quarantine_table_only_with_the_section():
     assert output_targets(_config(quarantine={})) == [
         "raw/orders",
         "staging/orders",
+        "quality/orders",
         "quarantine/orders",
     ]
 
@@ -53,7 +54,7 @@ def test_p5_13_the_dag_gives_the_polars_task_the_quarantine_table(tmp_path, monk
     task = dag.get_task(polars_task.POLARS_TASK_ID)
     closure = task.python_callable.__closure__
     declared = next(c.cell_contents for c in closure if isinstance(c.cell_contents, list))
-    assert declared == ["raw/q", "staging/q", "quarantine/q"]
+    assert declared == ["raw/q", "staging/q", "quality/q", "quarantine/q"]
 
 
 def test_p5_13_polars_and_spark_name_the_quarantine_table_alike(tmp_path):

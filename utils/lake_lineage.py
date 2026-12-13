@@ -14,7 +14,8 @@ def output_targets(config: Any) -> list[str]:
     targets = [
         config.raw_target,
         config.staging_target,
-        config.quality_target,
+        # La quarantaine consigne son résultat dans quality/, section `quality` ou non.
+        config.quality_zone_target if config.quarantine is not None else config.quality_target,
         config.quarantine_target,
     ]
     return [target for target in targets if target is not None]

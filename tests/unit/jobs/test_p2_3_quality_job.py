@@ -249,6 +249,7 @@ def test_p2_3_staging_is_deleted_before_results_are_recorded(spark, tmp_path):
 
     assert events == [
         ("delete", "quality/orders"),  # C-6: no stale results, whatever happens next
+        ("delete", "quarantine/orders"),  # P5-13: nor rows set aside by an older config
         ("write", "raw/orders"),
         ("delete", "staging/orders"),
         ("write", "quality/orders"),

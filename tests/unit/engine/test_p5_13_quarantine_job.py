@@ -134,6 +134,38 @@ def test_p5_13_a_file_rejected_on_rerun_leaves_no_stale_quarantine(harness):
         assert job.files(engine, "staging", "qa") == []
 
 
+def test_p5_13_section_removed_rerun_leaves_no_stale_quarantine(harness):
+    job = harness({"qa": _source("qa")})
+    job.run({"qa_1.csv": BAD})
+    for engine in ("spark", "polars"):
+        path = job.base / engine / "config" / "sources" / "qa.yaml"
+        raw = yaml.safe_load(path.read_text())
+        del raw["quarantine"]
+        path.write_text(yaml.safe_dump(raw, sort_keys=False))
+    outcome = job.run({"qa_1.csv": BAD})
+    assert {code for code, _ in outcome.values()} == {0}
+    for engine in ("spark", "polars"):
+        assert job.files(engine, "quarantine", "qa") == []
+        assert len(job.table(engine, "staging", "qa")) == 4
+
+
+def test_p5_13_doubles_set_aside_by_a_check_read_alike(harness):
+    checks = [{"type": "range", "column": "amount", "max": -1, "severity": "quarantine"}]
+    source = _source("qa", checks=checks)
+    source["quarantine"] = {"max_ratio": 1}
+    job = harness({"qa": source})
+    amounts = ["-0.0001", "0.0", "0.001", "12.5", "1234567.5", "10000000", "1.5e300"]
+    rows = "".join(f"{i},{a}\n" for i, a in enumerate(amounts))
+    outcome = job.run({"qa_1.csv": "id,amount\n" + rows + "9,-12345678\n"})
+    assert {code for code, _ in outcome.values()} == {0}
+    written = {
+        engine: sorted(r["amount"] for r in job.table(engine, "quarantine", "qa"))
+        for engine in ("spark", "polars")
+    }
+    assert written["polars"] == written["spark"]
+    assert {"-1.0E-4", "1.0E7", "1.5E300"} <= set(written["spark"])
+
+
 def test_p5_13_without_a_section_nothing_changes(harness):
     job = harness({"qn": _source("qn", quarantine=False)})
     outcome = job.run({"qn_1.csv": BAD})

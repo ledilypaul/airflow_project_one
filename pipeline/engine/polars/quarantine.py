@@ -13,6 +13,7 @@ pour une ligne conforme : le coût mémoire ne porte que sur les lignes en éche
 """
 
 from collections.abc import Sequence
+from decimal import Decimal
 
 import polars as pl
 
@@ -69,12 +70,28 @@ def declared_columns(frame: pl.LazyFrame) -> pl.LazyFrame:
     return frame.drop(*QUARANTINE_COLUMNS, strict=False)
 
 
+def _java_float_text(text: str) -> str:
+    """La forme de `Double.toString` / `Float.toString` de Java (celle du cast en
+    texte de Spark), depuis la forme de Polars : scientifique hors de [1e-3, 1e7[."""
+    value = Decimal(text)
+    if not value.is_finite():  # NaN, Infinity : déjà la forme de Spark
+        return text
+    if value == 0 or Decimal("0.001") <= abs(value) < 10_000_000:
+        plain = format(value, "f")
+        return plain if "." in plain else f"{plain}.0"
+    sign, digits, _ = value.as_tuple()
+    mantissa = "".join(map(str, digits)).rstrip("0")
+    return f"{'-' if sign else ''}{mantissa[0]}.{mantissa[1:] or '0'}E{value.adjusted()}"
+
+
 def _texts(schema: pl.Schema, columns: Sequence[str], fields: set[str]) -> list[pl.Expr]:
     """Une colonne texte par colonne déclarée : le texte d'origine d'une ligne non
     convertible, sinon la forme texte de la valeur lue (celle de Spark)."""
     texts = []
     for name in columns:
         written = text_form(pl.col(name), schema[name])
+        if schema[name].is_float():  # lignes écartées seulement : peu de valeurs
+            written = written.map_elements(_java_float_text, return_dtype=pl.String)
         if name in fields:
             written = pl.coalesce(pl.col(QUARANTINE_SOURCE_COLUMN).struct.field(name), written)
         texts.append(written.alias(name))
