@@ -175,7 +175,7 @@ def _yaml_files(directory: Path) -> list[Path]:
     return sorted(p for p in directory.iterdir() if p.is_file() and p.suffix in {".yaml", ".yml"})
 
 
-def _lake_target_conflicts(configs: list[LoadedConfig]) -> list[str]:
+def lake_target_conflicts(configs: list[LoadedConfig]) -> list[str]:
     """Tables du lake incompatibles entre configs différentes (C-3).
 
     - imbriquées (`raw/<table>` et `raw/<table>/x/b`) : Spark trouverait deux
@@ -257,7 +257,7 @@ class SourceRegistry:
             else:
                 seen[loaded.name] = loaded.path
 
-        errors.extend(_lake_target_conflicts(tiers[SOURCES_DIR] + tiers[DEFAULTS_DIR]))
+        errors.extend(lake_target_conflicts(tiers[SOURCES_DIR] + tiers[DEFAULTS_DIR]))
 
         if errors:
             raise ConfigError("\n".join(errors))
@@ -312,10 +312,10 @@ class SourceRegistry:
             else:
                 names[loaded.name] = loaded.path
                 kept.append(loaded)
-        if _lake_target_conflicts(kept):  # chemin lent, seulement en cas d'erreur
+        if lake_target_conflicts(kept):  # chemin lent, seulement en cas d'erreur
             accepted: list[LoadedConfig] = []
             for loaded in kept:
-                problems = _lake_target_conflicts([*accepted, loaded])
+                problems = lake_target_conflicts([*accepted, loaded])
                 if problems:
                     invalid[loaded.path] = "\n".join(problems)
                 else:
