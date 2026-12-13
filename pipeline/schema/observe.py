@@ -124,6 +124,11 @@ def _observe_csv(path: str, config: SourceConfig) -> Schema | None:
         declared = list(config.reader.columns_type or {})
         extra = (lambda i: f"_c{i}") if config.engine == "spark" else (lambda i: f"column_{i + 1}")
         names = [declared[i] if i < len(declared) else extra(i) for i in range(len(frame.columns))]
+    return Schema(infer_columns(frame, names))
+
+
+def infer_columns(frame: pl.DataFrame, names: list[str]) -> tuple[Column, ...]:
+    """Le type de chaque colonne d'un échantillon lu en texte (aussi : onboarding, P5-5)."""
     typed = [t for t in NEUTRAL_TYPES if t != "string"]
     counts = frame.select(
         [
@@ -159,7 +164,7 @@ def _observe_csv(path: str, config: SourceConfig) -> Schema | None:
             "string",
         )
         columns.append(Column(name, inferred, frozenset(ok), non_empty))
-    return Schema(tuple(columns))
+    return tuple(columns)
 
 
 def _observe_xlsx(path: str, config: SourceConfig) -> Schema | None:

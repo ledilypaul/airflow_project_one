@@ -288,6 +288,16 @@ spark-job: ## Run the Spark job outside Airflow: make spark-job RUN_ID=<dag_run_
 	fi
 	$(UV) run spark-submit pipeline/jobs/read_files_job.py "--run-id=$$RUN_ID" $${SOURCE:+"--source-name=$$SOURCE"}
 
+onboard: export FILE := $(FILE)
+onboard: export NAME := $(NAME)
+onboard: export ENGINE := $(ENGINE)
+onboard: export OUTPUT := $(OUTPUT)
+onboard: export FORCE := $(FORCE)
+onboard: ## Propose config/sources/<NAME>.yaml from a sample file: make onboard FILE=<path> NAME=<name> [ENGINE= OUTPUT= FORCE=1]
+	@[ -n "$$FILE" ] && [ -n "$$NAME" ] || { echo "usage: make onboard FILE=<path> NAME=<name>" >&2; exit 2; }
+	$(UV) run python scripts/onboard_source.py --name="$$NAME" \
+		$${ENGINE:+--engine="$$ENGINE"} $${OUTPUT:+--output="$$OUTPUT"} $${FORCE:+--force} -- "$$FILE"
+
 ##@ Documentation (Sphinx, docs/; only the `docs` group of pyproject.toml, no Spark or Airflow needed)
 
 docs: ## Build the HTML documentation into docs/_build/html (warnings are errors, as in CI)
