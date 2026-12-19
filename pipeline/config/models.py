@@ -38,6 +38,7 @@ import difflib
 import re
 from collections.abc import Collection, Mapping
 from typing import Annotated, Any, Literal
+from urllib.parse import urlsplit
 
 from pydantic import (
     AfterValidator,
@@ -368,6 +369,47 @@ class PostgresExport(_StrictModel):
     keys: list[str] = Field(default_factory=list, description="Colonnes clés, `upsert` seulement.")
 
 
+class LlmSection(_StrictModel):
+    """Explication des dérives de schéma par un LLM (P5-10), optionnelle. Après la
+    lecture, si un fichier a une dérive consignée, une tâche envoie au modèle les
+    seuls noms de colonnes, types et types de dérive (jamais une ligne de données)
+    et publie une explication avec un correctif YAML proposé dans le log et dans
+    `drift_reports/`. Rien n'est appliqué : le correctif passe par une PR. La tâche
+    ne fait jamais échouer le run."""
+
+    provider: Literal["ollama", "openai"] = Field(
+        default="ollama",
+        description="`ollama` (/api/chat) ou `openai` (API compatible, /v1/chat/completions).",
+    )
+    model: str = Field(min_length=1, max_length=200, description="Nom du modèle chez le provider.")
+    base_url: str = Field(
+        default="http://127.0.0.1:11434",
+        description="http seulement vers la machine locale, https sinon ; sans identifiants.",
+    )
+    api_key_env: str | None = Field(
+        default=None,
+        pattern=r"^[A-Z_][A-Z0-9_]*$",
+        description="Nom de la variable d'environnement du worker qui porte la clé d'API.",
+    )
+    timeout: int = Field(default=60, ge=1, le=600, description="Secondes d'attente de la réponse.")
+
+    @field_validator("base_url")
+    @classmethod
+    def _safe_base_url(cls, value: str) -> str:
+        try:
+            parts = urlsplit(value)
+            host, _ = parts.hostname, parts.port
+        except ValueError as exc:
+            raise ValueError(f"URL invalide : {exc}") from exc
+        if parts.scheme not in ("http", "https") or not host:
+            raise ValueError("une URL http(s) avec un hôte est attendue")
+        if parts.username or parts.password or parts.query or parts.fragment:
+            raise ValueError("ni identifiants, ni paramètres, ni fragment dans l'URL")
+        if parts.scheme == "http" and host not in ("localhost", "127.0.0.1", "::1"):
+            raise ValueError("http n'est accepté que vers la machine locale : utilisez https")
+        return value.rstrip("/")
+
+
 class DbtSection(_StrictModel):
     generate: bool = Field(
         default=True,
@@ -404,6 +446,8 @@ class SourceConfig(_StrictModel):
     quarantine: QuarantineSection | None = None
     # P5-11 : exports du staging vers des bases, une tâche du DAG après la lecture.
     exports: list[PostgresExport] = Field(default_factory=list)
+    # P5-10 : explication des dérives par un LLM (tâche du DAG, jamais bloquante).
+    llm: LlmSection | None = None
     # P5-4 : couche staging dbt générée depuis cette config.
     dbt: DbtSection = Field(default_factory=DbtSection)
     # P5-8 : ressources du pod de la tâche Polars (KubernetesExecutor).
@@ -563,6 +607,7 @@ class SourceConfig(_StrictModel):
             )
         problems += self._quarantine_problems(engine)
         problems += self._export_problems()
+        problems += self._llm_problems()
         problems += self._schema_drift_problems(engine)
         if self.execution is not None and engine != "polars":
             problems.append(
@@ -572,6 +617,12 @@ class SourceConfig(_StrictModel):
         if problems:
             raise ValueError("\n".join(problems))
         return self
+
+    def _llm_problems(self) -> list[str]:
+        if self.llm is None or self.quality_zone_target is not None:
+            return []
+        # Les dérives sont lues dans quality/<table>, qui n'existe qu'avec un staging.
+        return ["llm: exige storage.staging_path, où les dérives sont consignées"]
 
     def _export_problems(self) -> list[str]:
         if not self.exports:
