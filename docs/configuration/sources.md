@@ -282,3 +282,33 @@ courant), trouve la config du fichier, puis demande à `ReaderFactory` le lecteu
 
 Les fichiers à lire se règlent dans le même YAML (`listing`, `source.patterns`) : il n'y a plus de
 fichier de listing à part.
+
+## Exporter vers Postgres
+
+Une source peut recopier son staging dans une ou plusieurs tables Postgres (P5-11) :
+
+```yaml
+exports:
+  - type: postgres
+    connection_id: warehouse_pg   # Connection Airflow : la seule source des identifiants
+    table: analytics.orders       # créée si absente ; le schéma doit exister
+    mode: snapshot                # snapshot (défaut) | upsert
+  - type: postgres
+    connection_id: warehouse_pg
+    table: orders_by_id
+    mode: upsert
+    keys: [order_id]
+```
+
+La tâche `export_postgres` du DAG `ingest__<source>` tourne après la lecture, avec les deux
+moteurs, pour les fichiers `processed` du run. Elle exige `staging_path` et `columns_type`
+(csv/txt), et un lac local.
+
+- La table a les colonnes de `columns_type`, plus `lake_source_file` et `lake_file_id`.
+- `snapshot` remplace les lignes du même fichier source. Une relance donne le même état.
+- `upsert` insère ou met à jour par `keys` ; entre deux fichiers, le plus récent gagne. Une ligne
+  retirée d'un fichier reste dans la table. Une clé vide, ou en double dans un même fichier, fait
+  échouer la tâche.
+- Une table existante dont les colonnes ou les types diffèrent est refusée : aucune migration.
+- Tout ou rien par table ; avec plusieurs exports, les précédents restent faits si un suivant
+  échoue, et la relance les refait à l'identique.

@@ -197,3 +197,24 @@ def count_processed_files(run_ids, engine=None, source_name: str | None = None) 
         raise
     log.info("%d processed file(s) in file_list for run_ids=%s", count, run_ids)
     return int(count)
+
+
+def current_processed_files(run_id: str, source_name: str, engine=None) -> list[tuple]:
+    """(file name, `file_list.id`, run id) of the current state of each file that this
+    run of the source processed (P5-11): the latest `processed` row of that name, so
+    replaying an older run does not bring its rows back."""
+    if engine is None:
+        engine = _file_list_engine_from_airflow_connection()
+    query = text("""
+        SELECT file_name, id, dag_run_id
+        FROM file_list
+        WHERE status = 'processed' AND source_name = :source_name AND file_name IN (
+            SELECT file_name FROM file_list
+            WHERE status = 'processed' AND source_name = :source_name AND dag_run_id = :run_id
+        )
+        ORDER BY id
+    """)
+    with engine.connect() as conn:
+        rows = conn.execute(query, {"source_name": source_name, "run_id": run_id}).fetchall()
+    latest = {name: (name, file_id, run) for name, file_id, run in rows}
+    return list(latest.values())

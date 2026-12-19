@@ -116,3 +116,30 @@ def report_file_list_lineage(hook, *, role: str, source_files: Iterable[str] = (
             FILE_LIST_TABLE,
             exc_info=True,
         )
+
+
+def report_export_lineage(hook, table: str) -> None:
+    """Declare the exported table as an output of the running task (P5-11). Never raises."""
+    try:
+        import airflow.sdk.lineage as sdk_lineage
+
+        collector = sdk_lineage.get_hook_lineage_collector()
+        if isinstance(collector, sdk_lineage.NoOpCollector):
+            return
+        conn = hook.get_connection(getattr(hook, hook.conn_name_attr))
+        schema, _, name = table.rpartition(".")
+        collector.add_output_asset(
+            context=hook,
+            scheme="postgres",
+            asset_kwargs={
+                "host": conn.host,
+                "port": conn.port or POSTGRES_DEFAULT_PORT,
+                "database": getattr(hook, "database", None) or conn.schema,
+                "schema": schema or FILE_LIST_SCHEMA,
+                "table": name,
+            },
+        )
+    except Exception:
+        log.warning(
+            "OpenLineage: could not report the export to %s (ignored)", table, exc_info=True
+        )
