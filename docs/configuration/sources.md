@@ -312,3 +312,25 @@ moteurs, pour les fichiers `processed` du run. Elle exige `staging_path` et `col
 - Une table existante dont les colonnes ou les types diffèrent est refusée : aucune migration.
 - Tout ou rien par table ; avec plusieurs exports, les précédents restent faits si un suivant
   échoue, et la relance les refait à l'identique.
+
+## Faire expliquer les dérives par un LLM
+
+Une source peut demander une explication quand un fichier dérive (P5-10). C'est optionnel et
+local par défaut (Ollama) :
+
+```yaml
+llm:
+  provider: ollama                  # ollama (défaut) | openai (API compatible)
+  model: llama3.1
+  base_url: http://127.0.0.1:11434  # http seulement vers la machine locale, https sinon
+  api_key_env: LLM_API_KEY          # nom d'une variable du worker, jamais la clé
+  timeout: 60
+```
+
+La tâche `explain_drift` tourne après la lecture, même si elle a échoué sur une dérive. Elle
+envoie au modèle les seuls noms de colonnes, types et types de dérive, jamais une ligne de
+données. Elle publie une explication et un correctif YAML proposé dans le log et dans
+`<LAKE_ROOT>/drift_reports/<table>/`. Rien n'est appliqué : le correctif passe par une PR. Elle
+ne fait jamais échouer le run (un avertissement suffit). Elle exige `staging_path` et un lac
+local. Les noms de colonnes viennent du fichier : le modèle peut être induit en erreur par un
+en-tête hostile, d'où une simple proposition à relire.

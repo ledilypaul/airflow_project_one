@@ -268,6 +268,10 @@ Two files with the same name in one run are both marked `failed`, because their 
 
 Optional `exports:` of a source (`type: postgres`, `connection_id`, `table` as `[schema.]name`, `mode: snapshot|upsert`, `keys`); needs `staging_path`, `columns_type` and a local lake. Task `export_postgres` (`all_done`, `utils/export_task.py`) after the read task: for the files this run processed, reads the partition of the **latest `processed` `file_list` row** of each file name (a missing partition = zero rows; never `latest_snapshot`, which would bring old rows back), then `pipeline/export/postgres.py` (psycopg 3, one transaction per table, advisory lock, COPY, no migration). Test `tests/integration/test_p5_11_postgres_export.py` needs Docker (`REQUIRE_POSTGRES=1` in CI). Note: `docs/architecture/2026-12-13-p5-11-export-postgres.md`.
 
+### Drift explanation by an LLM (P5-10)
+
+Optional `llm:` section of a source (`provider: ollama|openai`, `model`, `base_url`, `api_key_env`, `timeout`; needs `staging_path`). Task `explain_drift` (`all_done`, no retry, `utils/drift_task.py`) reads the `schema_drift` rows this run recorded in `quality/<table>`, sends the LLM only column names, types and drift kinds (`pipeline/schema/explain.py`, standard library `urllib`, no `common.ai` dependency), and writes a proposed YAML fix to the log and `<LAKE_ROOT>/drift_reports/<table>/`. Never applied, never fails the run (a warning); `http` only to localhost, no redirect followed. Note: `docs/architecture/2026-12-19-p5-10-explication-derive.md`.
+
 ### dbt transformation layer (`transform/`, Cosmos)
 
 - **Project.** `transform/` is a separate uv project (`package = false`, own `uv.lock`): dbt is not installed next to Airflow.

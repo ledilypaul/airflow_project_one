@@ -27,6 +27,9 @@ DAG factory (P5-3): one DAG `ingest__<source>` per YAML of `config/sources/`, pl
   (`all_done`: one file failing for good must not block dbt forever). `transform_dag`
   is scheduled on the union of those Assets. `fail_if_spark_failed` (`one_failed`)
   keeps the run `failed` when Spark failed: a DagRun takes its state from its leaves.
+- `explain_drift` (sources with an `llm` section, P5-10): after the read, asks the LLM to
+  explain the drifts recorded by this run and publishes a proposed YAML fix in the log and in
+  `drift_reports/`; never applied, never fails the run.
 - `ingest__unmatched` lists what matches no source and a default per extension
   (`config/defaults/`), so it only writes the raw zone: no Asset.
 
@@ -57,6 +60,7 @@ from airflow.sdk import DAG, Asset, TriggerRule, task
 from pipeline.config import SourceConfig, SourceRegistry, default_config_root, default_directories
 from pipeline.config.engine import default_engine
 from pipeline.config.models import UNMATCHED_SOURCE
+from utils.drift_task import explain_drifts
 from utils.export_task import run_exports
 from utils.failure_alert import log_dag_run_failure, log_task_failure
 from utils.lake_lineage import output_targets
@@ -195,6 +199,8 @@ def _add_read_tasks(
     _add_guard_and_publish(read_files, engine, source_name, asset_name)
     if config is not None and config.exports:
         _add_export(read_files, config)
+    if config is not None and config.llm is not None:
+        _add_drift_explanation(read_files, config)
 
 
 def polars_executor_config(config: SourceConfig) -> dict[str, Any] | None:
@@ -283,6 +289,17 @@ def _add_export(read_files: Any, config: SourceConfig) -> None:
         return run_exports(config, str(run_id))
 
     read_files >> export_postgres()
+
+
+def _add_drift_explanation(read_files: Any, config: SourceConfig) -> None:
+    """P5-10: after the read, even partly failed (a blocking drift fails the read).
+    Never fails: the task only warns, a skip means no drift was recorded."""
+
+    @task(task_id="explain_drift", trigger_rule=TriggerRule.ALL_DONE, retries=0)
+    def explain_drift(run_id: str | None = None) -> int:
+        return explain_drifts(config, str(run_id))
+
+    read_files >> explain_drift()
 
 
 def _new_dag(
