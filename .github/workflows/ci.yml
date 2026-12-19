@@ -101,6 +101,7 @@ jobs:
           REQUIRE_DBT: "1"
           REQUIRE_LINEAGE: "1"
           REQUIRE_ALERTMANAGER: "1"
+          REQUIRE_POSTGRES: "1"
           AIRFLOW__COSMOS__ENABLE_TELEMETRY: "False"
 
   # P5-8 : le moteur Polars sans Spark ni Airflow. Seules les dépendances du cœur

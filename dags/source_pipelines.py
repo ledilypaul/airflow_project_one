@@ -57,6 +57,7 @@ from airflow.sdk import DAG, Asset, TriggerRule, task
 from pipeline.config import SourceConfig, SourceRegistry, default_config_root, default_directories
 from pipeline.config.engine import default_engine
 from pipeline.config.models import UNMATCHED_SOURCE
+from utils.export_task import run_exports
 from utils.failure_alert import log_dag_run_failure, log_task_failure
 from utils.lake_lineage import output_targets
 from utils.polars_task import POLARS_POOL, POLARS_TASK_ID, run_polars_job
@@ -166,6 +167,7 @@ def _add_read_tasks(
     engine: str,
     targets: list[str],
     executor_config: dict[str, Any] | None = None,
+    config: SourceConfig | None = None,
 ) -> None:
     """`insert_files` -> the read task of `engine` -> publish / guard, after the
     `listed` task. `targets`: the lake tables the job writes (Polars lineage)."""
@@ -191,6 +193,8 @@ def _add_read_tasks(
     else:
         read_files = _spark_read_files(insert_files(listed), spark_settings)
     _add_guard_and_publish(read_files, engine, source_name, asset_name)
+    if config is not None and config.exports:
+        _add_export(read_files, config)
 
 
 def polars_executor_config(config: SourceConfig) -> dict[str, Any] | None:
@@ -271,6 +275,16 @@ def _add_guard_and_publish(
     read_files >> publish_lake_staging()
 
 
+def _add_export(read_files: Any, config: SourceConfig) -> None:
+    """P5-11: after the read, even partly failed (the processed files are exported)."""
+
+    @task(task_id="export_postgres", trigger_rule=TriggerRule.ALL_DONE)
+    def export_postgres(run_id: str | None = None) -> int:
+        return run_exports(config, str(run_id))
+
+    read_files >> export_postgres()
+
+
 def _new_dag(
     dag_id: str, description: str, *, schedule: str | None, retries: int, tags: list[str]
 ) -> DAG:
@@ -328,6 +342,7 @@ def build_source_dag(
             engine=config.engine,
             targets=output_targets(config),
             executor_config=polars_executor_config(config),
+            config=config,
         )
     # Airflow checks the schedule (`99 99 * * *`) here, not when the DAG is created:
     # raised later, by the DagBag, it would be an import error of the whole file.

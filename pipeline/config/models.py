@@ -347,6 +347,27 @@ class QuarantineSection(_StrictModel):
         return value
 
 
+# Identifiant Postgres non quoté, avec schéma facultatif : jamais de texte libre.
+_EXPORT_TABLE = r"^[a-z_][a-z0-9_]{0,62}(\.[a-z_][a-z0-9_]{0,62})?$"
+
+
+class PostgresExport(_StrictModel):
+    """Export de l'état courant du staging vers une table Postgres (P5-11), après la
+    lecture. `snapshot` remplace les lignes du même fichier source ; `upsert` insère
+    ou met à jour par `keys`. Les identifiants viennent de la seule Connection."""
+
+    type: Literal["postgres"]
+    connection_id: str = Field(
+        pattern=r"^[A-Za-z0-9_.-]+$", description="Connection Airflow de la base cible."
+    )
+    table: str = Field(
+        pattern=_EXPORT_TABLE,
+        description="`table` ou `schema.table` (le schéma doit exister), créée si absente.",
+    )
+    mode: Literal["snapshot", "upsert"] = "snapshot"
+    keys: list[str] = Field(default_factory=list, description="Colonnes clés, `upsert` seulement.")
+
+
 class DbtSection(_StrictModel):
     generate: bool = Field(
         default=True,
@@ -381,6 +402,8 @@ class SourceConfig(_StrictModel):
     schema_drift: SchemaDriftSection = Field(default_factory=SchemaDriftSection)
     # P5-13 : lignes non conformes écartées dans quarantine/<table> ; exige staging_path.
     quarantine: QuarantineSection | None = None
+    # P5-11 : exports du staging vers des bases, une tâche du DAG après la lecture.
+    exports: list[PostgresExport] = Field(default_factory=list)
     # P5-4 : couche staging dbt générée depuis cette config.
     dbt: DbtSection = Field(default_factory=DbtSection)
     # P5-8 : ressources du pod de la tâche Polars (KubernetesExecutor).
@@ -539,6 +562,7 @@ class SourceConfig(_StrictModel):
                 quarantine=self.quarantine is not None,
             )
         problems += self._quarantine_problems(engine)
+        problems += self._export_problems()
         problems += self._schema_drift_problems(engine)
         if self.execution is not None and engine != "polars":
             problems.append(
@@ -548,6 +572,36 @@ class SourceConfig(_StrictModel):
         if problems:
             raise ValueError("\n".join(problems))
         return self
+
+    def _export_problems(self) -> list[str]:
+        if not self.exports:
+            return []
+        problems: list[str] = []
+        columns = self.reader.columns_type or {}
+        if self.storage is None or self.storage.staging_path is None:
+            problems.append("exports: exige storage.staging_path, ce qui est exporté")
+        if not columns:
+            problems.append(
+                "exports: exige `reader.columns_type` (csv/txt) : la table est créée depuis lui"
+            )
+        reserved = sorted(c for c in columns if c.lower() in ("lake_source_file", "lake_file_id"))
+        if reserved:
+            problems.append(f"reader.columns_type: {reserved} réservé(s) à l'export")
+        seen: set[tuple[str, str]] = set()
+        for index, export in enumerate(self.exports):
+            where = f"exports.{index}"
+            target = (export.connection_id, export.table)
+            if target in seen:
+                problems.append(f"{where}: table {export.table!r} déclarée deux fois")
+            seen.add(target)
+            if export.mode == "upsert" and not export.keys:
+                problems.append(f"{where}: `upsert` exige `keys`")
+            if export.mode == "snapshot" and export.keys:
+                problems.append(f"{where}: `keys` ne sert qu'à `mode: upsert`")
+            unknown = [k for k in export.keys if columns and k not in columns]
+            if unknown:
+                problems.append(f"{where}: keys absentes de reader.columns_type : {unknown}")
+        return problems
 
     def _quarantine_problems(self, engine: Engine) -> list[str]:
         """La quarantaine écarte des lignes du staging : sans staging elle n'a pas de
